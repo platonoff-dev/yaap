@@ -15,6 +15,23 @@ from typing import Protocol
 
 FIXTURE = {
     "billing.py": "def total(price, quantity):\n    return price + quantity\n",
+    "orders.py": """from billing import total
+
+
+def checkout(lines, shipping=0):
+    return sum(total(price, units) for price, units in lines) + shipping
+""",
+    "test_orders.py": """import unittest
+from orders import checkout
+
+
+class CheckoutTest(unittest.TestCase):
+    def test_mixed_cart(self):
+        self.assertEqual(checkout([(7, 3), (5, 0), (3, 1)], shipping=2), 26)
+
+    def test_empty_cart(self):
+        self.assertEqual(checkout([]), 0)
+""",
     "test_billing.py": """import unittest
 from billing import total
 
@@ -43,7 +60,7 @@ def bundle(repo: Path | None) -> bytes:
     app = io.BytesIO()
     with zipfile.ZipFile(app, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("__main__.py", ENTRY)
-        for file in ("__init__.py", "worker.py", "runtime.py", "bridge.py"):
+        for file in ("__init__.py", "worker.py", "runtime.py", "bridge.py", "analysis.py"):
             z.write(Path(__file__).with_name(file), "yaap/" + file)
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz") as tar:

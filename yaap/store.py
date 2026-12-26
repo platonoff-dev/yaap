@@ -37,7 +37,7 @@ class Store:
         return rows[0]
 
     def event(self, a: Record, kind: str, data: Any, turn: int | None = None):
-        self.db.execute(
+        return self.db.execute(
             "INSERT INTO events(ts,run,agent,pod,turn,kind,data) VALUES(?,?,?,?,?,?,?)",
             (
                 time.time(),
@@ -48,15 +48,18 @@ class Store:
                 self.scrub.text(kind),
                 encode(self.scrub(data)),
             ),
-        )
+        ).lastrowid
 
-    def query(self, run="", agent="", q="", after=0, limit=200, kind=""):
+    def query(self, run="", agent="", q="", after=0, limit=200, kind="", through=None):
         args: list[Any] = [int(after)]
         sql = "SELECT * FROM events WHERE seq>?"
         for col, val in (("run", run), ("agent", agent), ("kind", kind)):
             if val:
                 sql += f" AND {col}=?"
                 args.append(val)
+        if through is not None:
+            sql += " AND seq<=?"
+            args.append(int(through))
         if q:
             sql += " AND seq IN (SELECT rowid FROM search WHERE search MATCH ?)"
             args.append('"' + q.replace('"', '""') + '"')

@@ -7,6 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from yaap.analysis import retrospective
 from yaap.bridge import TOOLS
 
 
@@ -20,7 +21,7 @@ class Mock:
         cp = job["checkpoint"]
         if msg.get("kind") == "chat":
             result = "Direct reply: " + text
-        elif role == "head":
+        elif role in ("head", "release"):
             if not cp:
                 child = await hub.call(
                     "spawn",
@@ -31,6 +32,45 @@ class Mock:
                     provider="mock",
                 )
                 return {"outcome": "yield", "checkpoint": child}
+            if role == "release":
+                if msg["source"] != cp["agent"]:
+                    raise ValueError("unexpected handoff")
+                if cp.get("phase") is None:
+                    patch = await hub.call(
+                        "get_run_trace", run=job["run"], agent=cp["agent"], kind="diff"
+                    )
+                    if len(patch) != 1:
+                        raise ValueError("expected one reviewed patch")
+                    qa = await hub.call(
+                        "spawn",
+                        name="qa",
+                        program="qa",
+                        provider="mock",
+                        placement="new_pod",
+                        prompt="Test the reviewed tree",
+                        patch_seq=patch[0]["seq"],
+                    )
+                    return {"outcome": "yield", "checkpoint": {**qa, "phase": "qa", "review": text}}
+                if cp["phase"] == "qa":
+                    analyst = await hub.call(
+                        "spawn",
+                        name="retrospective",
+                        program="analyst",
+                        provider="mock",
+                        placement="new_pod",
+                        prompt="Analyze the release",
+                        target_run=job["run"],
+                    )
+                    return {
+                        "outcome": "yield",
+                        "checkpoint": {
+                            **analyst,
+                            "phase": "analysis",
+                            "review": cp["review"],
+                            "qa": text,
+                        },
+                    }
+                text = cp["review"] + "; " + cp["qa"] + "; " + text
             result = "Team complete: " + text
         elif role == "worker":
             if not cp:
@@ -41,9 +81,10 @@ class Mock:
                 diff = await hub.tool(["git", "diff"])
                 if not diff:
                     raise ValueError("expected the billing fixture")
-                await hub.emit("diff", patch=diff)
                 await hub.tool(["git", "commit", "-am", "Fix total for multiple units"])
                 rev = (await hub.tool(["git", "rev-parse", "HEAD"])).strip()
+                tree = (await hub.tool(["git", "rev-parse", "HEAD^{tree}"])).strip()
+                await hub.emit("diff", patch=diff, tree=tree, revision=rev)
                 child = await hub.call(
                     "spawn",
                     name="reviewer",
@@ -63,6 +104,22 @@ class Mock:
             await hub.tool([sys.executable, "-m", "unittest", "-v"])
             result = "Review passed at " + (await hub.tool(["git", "rev-parse", "HEAD"])).strip()
             await hub.call("report", text=result)
+        elif role == "qa":
+            seq = msg["patch_seq"]
+            (patch,) = await hub.call(
+                "get_run_trace", run=job["run"], after=seq - 1, through=seq, kind="diff"
+            )
+            with tempfile.TemporaryDirectory() as tmp:
+                file = Path(tmp) / "review.patch"
+                file.write_text(patch["data"]["patch"])
+                await hub.tool(["git", "apply", "--index", str(file)])
+            tree = (await hub.tool(["git", "write-tree"])).strip()
+            if tree != patch["data"]["tree"]:
+                raise ValueError("QA tree differs from reviewed tree")
+            await hub.tool([sys.executable, "-m", "unittest", "-v"])
+            await hub.emit("verified", patch_seq=seq, tree=tree)
+            result = "QA passed for tree " + tree
+            await hub.call("report", text=result)
         elif role == "approval":
             if not cp:
                 await hub.emit("step", name="prepare")
@@ -78,23 +135,16 @@ class Mock:
         elif role == "analyst":
             events = []
             after = 0
-            while batch := await hub.call("get_run_trace", run=msg["target_run"], after=after):
+            while batch := await hub.call(
+                "get_run_trace", run=msg["target_run"], after=after, through=msg["through"]
+            ):
                 events.extend(batch)
                 after = batch[-1]["seq"]
-            errors = [e["data"]["message"] for e in events if e["kind"] == "error"]
-            calls = [e["data"].get("argv") for e in events if e["kind"] == "tool_call"]
-            summary = {
-                "run": msg["target_run"],
-                "tools": calls,
-                "errors": errors,
-                "agents": sorted({e["agent"] for e in events}),
-                "diffs": [e["seq"] for e in events if e["kind"] == "diff"],
-                "failed_tools": [
-                    e["seq"] for e in events if e["kind"] == "tool_result" and e["data"].get("code")
-                ],
-            }
-            await hub.emit("analysis", **summary)
-            result = json.dumps(summary)
+            summary = retrospective(msg["target_run"], events)
+            seq = await hub.emit("analysis", **summary)
+            result = f"Retrospective at event {seq}, {len(summary['findings'])} findings"
+            if job["parent"]:
+                await hub.call("report", text=result)
         else:
             result = "Echo: " + text
         await hub.emit("text", text=result)

@@ -8,7 +8,7 @@ from contextlib import suppress
 from .store import Store, encode
 from .workspace import WorkspaceDriver, stop
 
-PROGRAMS = {"echo", "head", "worker", "reviewer", "approval", "failure", "analyst"}
+PROGRAMS = {"echo", "head", "worker", "reviewer", "approval", "failure", "analyst", "release", "qa"}
 
 
 class Hub:
@@ -45,6 +45,7 @@ class Hub:
         parent=None,
         revision=None,
         target_run=None,
+        patch_seq=None,
     ):
         if provider not in self.providers or program not in PROGRAMS:
             raise ValueError("unknown provider or program")
@@ -61,10 +62,19 @@ class Hub:
             ):
                 raise ValueError("expected a full commit ID in same_pod")
             extra["revision"] = revision
+        if program == "qa":
+            if not parent or not patch_seq:
+                raise ValueError("QA requires a patch reference from the team")
+            extra["patch_seq"] = int(patch_seq)
         if program == "analyst":
             if not target_run:
                 raise ValueError("analyst needs target_run")
             extra["target_run"] = target_run
+            extra["through"] = self.store.db.execute(
+                "SELECT max(seq) FROM events WHERE run=?", (target_run,)
+            ).fetchone()[0]
+            if not extra["through"]:
+                raise ValueError("unknown analysis target")
         return self.store.create(
             name,
             provider,
@@ -92,8 +102,7 @@ class Hub:
                 "message",
             }:
                 raise ValueError("reserved event")
-            store.event(a, args["kind"], args["data"], turn)
-            return None
+            return store.event(a, args["kind"], args["data"], turn)
         if method == "finish":
             outcome = args.pop("outcome")
             if outcome not in ("final", "yield", "ask_human", "error"):

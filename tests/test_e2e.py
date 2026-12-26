@@ -118,3 +118,32 @@ def test_operator_auth(tmp_path):
         c.token = "wrong"
         with pytest.raises(HTTPError, match="401"):
             c.call("agents")
+
+
+def test_release_handoff(tmp_path):
+    with running(tmp_path) as (c, _):
+        root = c.call("runs", {"prompt": "Verify release", "program": "release"})
+        run = root["run"]
+        final = until(c, run, "final", root["agent"])
+        assert "QA passed" in final["data"]["text"]
+        team = {a["name"]: a["pod"] for a in c.call("agents", run=run)}
+        assert len(team) == 5 and len(set(team.values())) == 4
+        (patch,) = c.call("events", run=run, kind="diff")
+        (verified,) = c.call("events", run=run, kind="verified")
+        assert patch["seq"] == verified["data"]["patch_seq"]
+        assert patch["data"]["tree"] == verified["data"]["tree"]
+        (report,) = c.call("events", run=run, kind="analysis")
+        assert report["data"]["through"] < report["seq"]
+        assert report["data"]["findings"][0]["evidence"] == report["data"]["failed_tools"]
+        c.call("retire", {"run": run})
+
+
+def test_detect_retries():
+    from yaap.analysis import retrospective
+
+    events = [
+        {"kind": "tool_result", "data": {"argv": ["test"], "code": 1}, "seq": i, "agent": "qa"}
+        for i in (12, 17)
+    ]
+    (finding,) = retrospective("r", events)["findings"]
+    assert finding["finding"] == "Repeated command failure" and finding["evidence"] == [12, 17]

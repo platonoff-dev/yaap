@@ -24,7 +24,7 @@ def running(state, *options):
         yield Client(state, local=True), server
     finally:
         if server.poll() is None:
-            server.send_signal(2)
+            server.terminate()
         try:
             server.wait(10)
         except subprocess.TimeoutExpired:
