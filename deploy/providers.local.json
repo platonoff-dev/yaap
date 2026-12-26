@@ -4,6 +4,6 @@
   "gemini": {"argv":["gemini","--acp"],"auth":"cli","env":["HOME"]},
   "agy": {"argv":["agy","acp"],"auth":"cli","env":["HOME"]},
   "opencode": {"argv":["opencode","acp"],"auth":"cli","env":["HOME"]},
-  "cursor": {"argv":["agent","acp"],"auth":"cli","env":["HOME"]},
+  "cursor": {"argv":["cursor-agent","acp"],"auth":"cli","env":["HOME"]},
   "pi": {"argv":["openma-pi-acp"],"auth":"cli","env":["HOME"]}
 }

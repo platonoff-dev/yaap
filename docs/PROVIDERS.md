@@ -22,8 +22,8 @@ uv run yaap trace --follow
 | agy | agy acp | Existing login passed. Google documents [ACP-specific login](https://antigravity.google/docs/ide/extensions/acp/) with `agy acp --login` or Gemini API auth. |
 | gemini | gemini --acp | [Sign in interactively](https://geminicli.com/docs/get-started/authentication/) in the same home first. Handshake tested. Clean HOME required auth. |
 | opencode | opencode acp | [Configure its provider](https://opencode.ai/docs/cli/acp/) first. Handshake and two sessions tested, no paid turn. |
-| cursor | agent acp | Example for installations exposing this command. Check the installed CLI and sign in with its supported flow. Untested. |
-| pi | openma-pi-acp | [Community bridge](https://github.com/openma-ai/pi-acp) uses the Pi home and login. Untested. |
+| cursor | cursor-agent acp | [Registry build](https://github.com/agentclientprotocol/registry/blob/main/cursor/agent.json) 2026.12.23 initialized, then requested cursor_login. No inference tested. |
+| pi | openma-pi-acp | [Community bridge](https://github.com/openma-ai/pi-acp) 0.1.9 with Pi 1.12.0 initialized, then required auth. Run Pi and use /login on a supported provider. For a private npm prefix add `--pi-package-dir` and the absolute directory of `@earendil-works/pi-coding-agent` to argv. No inference tested. |
 
 The two authenticated smoke passes used three tiny prompts each, one per authenticated runtime. First the spike, then the actual hub. Those calls exercised text and usage. The automated ACP peer exercises permission denial, MCP calls, public thought chunks, tool inputs, raw results and diffs. No claim of feature parity across vendors.
 
