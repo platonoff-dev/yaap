@@ -147,3 +147,23 @@ def test_detect_retries():
     ]
     (finding,) = retrospective("r", events)["findings"]
     assert finding["finding"] == "Repeated command failure" and finding["evidence"] == [12, 17]
+
+
+def test_missing_workspace_restart_and_empty_retirement(tmp_path):
+    import shutil
+
+    with running(tmp_path) as (c, _):
+        root = c.call("runs", {"prompt": "one"})
+        until(c, root["run"], "final")
+        with pytest.raises(HTTPError, match="400"):
+            c.call("retire", {"run": ""})
+        assert c.call("agents")[0]["id"] == root["agent"]
+    path = tmp_path / "pods" / root["pod"]
+    shutil.rmtree(path)
+    with running(tmp_path) as (c, _):
+        c.call("chat", {"agent": root["agent"], "text": "two"})
+        error = until(c, root["run"], "error")
+        assert "workspace lost" in error["data"]["message"]
+        assert not path.exists()
+        c.call("retire", {"run": root["run"]})
+        assert not c.call("agents")

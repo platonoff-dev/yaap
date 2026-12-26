@@ -85,7 +85,7 @@ def bundle(repo: Path | None) -> bytes:
 
 
 class WorkspaceDriver(Protocol):
-    async def start(self, pod: str, cfg: dict) -> asyncio.subprocess.Process: ...
+    async def start(self, pod: str, cfg: dict, *, existing: bool) -> asyncio.subprocess.Process: ...
     async def delete(self, pod: str) -> None: ...
 
 
@@ -127,8 +127,10 @@ class Local:
         self.base.mkdir(exist_ok=True)
         self.payload = payload
 
-    async def start(self, pod, cfg):
+    async def start(self, pod, cfg, *, existing=False):
         path = self.base / pod
+        if existing and not (path / "repo" / ".git").is_dir():
+            raise RuntimeError("workspace lost, refusing to recreate from a fresh snapshot")
         if not path.is_dir():
             stage = self.base / (pod + ".tmp")
             if stage.exists():
@@ -201,16 +203,18 @@ class Kubernetes:
             "spec": spec,
         }
 
-    async def start(self, pod, cfg):
+    async def start(self, pod, cfg, *, existing=False):
         if cfg.get("env"):
             raise ValueError("hub environment forwarding is local only")
         if pod not in self.ready:
-            existing = await command(*self.k, "get", "pod", pod, "-o", "json", "--ignore-not-found")
-            if not existing:
+            metadata = await command(*self.k, "get", "pod", pod, "-o", "json", "--ignore-not-found")
+            if existing and not metadata:
+                raise RuntimeError("workspace pod lost, refusing to recreate from a fresh snapshot")
+            if not metadata:
                 await command(
                     *self.k, "create", "-f", "-", data=json.dumps(self.manifest(pod)).encode()
                 )
-            elif json.loads(existing)["metadata"].get("labels", {}).get("yaap.dev/id") != pod:
+            elif json.loads(metadata)["metadata"].get("labels", {}).get("yaap.dev/id") != pod:
                 raise ValueError("unmanaged pod")
             await command(*self.k, "wait", "pod/" + pod, "--for=condition=Ready", "--timeout=180s")
             await command(

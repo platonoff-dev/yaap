@@ -20,6 +20,7 @@ class Hub:
         self.changed = asyncio.Event()
         self.active: dict[str, asyncio.Task] = {}
         self.closing = False
+        self.retiring: set[str] = set()
 
     def notify(self):
         self.changed.set()
@@ -143,14 +144,16 @@ class Hub:
         try:
             with store.db:
                 a = store.agent(key)
-                cfg = self.providers[a["provider"]]
+                cfg = self.providers.get(a["provider"], {"auth": "unavailable"})
                 job = store.begin(
                     key, {"provider": a["provider"], "model": cfg.get("model"), "auth": cfg["auth"]}
                 )
             self.notify()
             async with asyncio.timeout(self.timeout):
                 start = time.monotonic()
-                proc = await self.driver.start(job["pod"], cfg)
+                if job["provider"] not in self.providers:
+                    raise ValueError("provider profile no longer available")
+                proc = await self.driver.start(job["pod"], cfg, existing=job["existing"])
                 assert proc.stdin and proc.stdout and proc.stderr
                 stderr = asyncio.create_task(proc.stderr.read())
                 with store.db:
@@ -203,6 +206,15 @@ class Hub:
             self.dispatch()
 
     async def retire(self, run):
+        if not isinstance(run, str) or not run or run in self.retiring:
+            raise ValueError("invalid run or retirement in progress")
+        self.retiring.add(run)
+        try:
+            await self._retire(run)
+        finally:
+            self.retiring.discard(run)
+
+    async def _retire(self, run):
         team = self.store.team(run)
         if not team:
             raise ValueError("unknown or retired run")

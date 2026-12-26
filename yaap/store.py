@@ -87,6 +87,10 @@ class Store:
         )
 
     def enqueue(self, a: Record, message: Record):
+        if not isinstance(message["text"], str) or not message["text"].strip():
+            raise ValueError("message must be a nonempty string")
+        if self.rows("SELECT id FROM runs WHERE id=? AND status='deleting'", a["run"]):
+            raise ValueError("run is being retired")
         self.db.execute(
             "INSERT INTO inbox(agent,input) VALUES(?,?)", (a["id"], encode(self.scrub(message)))
         )
@@ -174,7 +178,16 @@ class Store:
         self.db.execute("UPDATE inbox SET started=? WHERE id=?", (time.time(), job["id"]))
         msg = json.loads(job["input"])
         self.event(a, "prompt", {"input": msg, **info}, job["id"])
-        return {**a, "checkpoint": json.loads(a["checkpoint"]), "input": msg, "turn": job["id"]}
+        known = bool(
+            self.rows("SELECT 1 FROM events WHERE agent=? AND kind='workspace' LIMIT 1", key)
+        )
+        return {
+            **a,
+            "checkpoint": json.loads(a["checkpoint"]),
+            "input": msg,
+            "turn": job["id"],
+            "existing": known,
+        }
 
     def finish(self, a, outcome, data):
         job = self.rows("SELECT started FROM inbox WHERE agent=? AND id=?", a["id"], a["turn"])
@@ -195,7 +208,9 @@ class Store:
             a["turn"],
         )
         if outcome == "error":
-            self.db.execute("UPDATE runs SET status='failed' WHERE id=?", (a["run"],))
+            self.db.execute(
+                "UPDATE runs SET status='failed' WHERE id=? AND status!='deleting'", (a["run"],)
+            )
         elif (
             outcome == "final"
             and not a["parent"]

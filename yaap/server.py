@@ -113,6 +113,15 @@ async def serve(args):
             os.environ[key] for key in cfg.get("env", []) if key not in ("HOME", "PATH")
         )
     store = Store(state / "hub.db", Redactor(redactions))
+    scope = {
+        "driver": args.driver,
+        "namespace": args.namespace if args.driver == "k3s" else None,
+        "repository": str(args.repo.resolve()) if args.repo else None,
+    }
+    profile = state / "workspace.json"
+    if profile.exists() and json.loads(profile.read_text()) != scope and store.team():
+        raise ValueError("retire live teams before changing workspace configuration")
+    profile.write_text(encode(scope))
     payload = bundle(args.repo)
     driver = (
         Kubernetes(args.namespace, args.image, args.runtime_class, payload)

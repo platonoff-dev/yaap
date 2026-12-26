@@ -62,6 +62,8 @@ async def prepare(job, hub):
     root = Path.cwd()
     repo = root / "repo"
     target = root / job["id"]
+    if job["existing"] and not (target / ".git").is_file():
+        raise RuntimeError("workspace worktree lost, refusing to recreate from a fresh snapshot")
     if not (repo / ".git").exists():
         await hub.tool(["git", "init", "-q", "-b", "main"], cwd=repo)
         await hub.tool(["git", "add", "-f", "."], cwd=repo)
