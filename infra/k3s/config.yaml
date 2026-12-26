@@ -1,0 +1,15 @@
+# Managed by yaap (scripts/setup-k3s.sh).
+# Installed to /etc/rancher/k3s/config.yaml.
+
+# Keep /etc/rancher/k3s/k3s.yaml root-only; setup-k3s.sh copies a user-owned
+# kubeconfig into ~/.kube/config with mode 0600.
+write-kubeconfig-mode: "0600"
+
+# Pod and Service CIDRs (matched by UFW rules in scripts/setup-k3s.sh).
+cluster-cidr: "10.42.0.0/16"
+service-cidr: "10.43.0.0/16"
+
+# Disable Traefik so workstation ports 80/443 (e.g. Tailscale Serve) stay free.
+# local-path-provisioner and CoreDNS remain enabled.
+disable:
+  - traefik
