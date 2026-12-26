@@ -81,6 +81,10 @@ for line in sys.stdin:
             mcp("spawn", name="helper", prompt="do work", provider="mock", placement="same_pod")
         elif "New message:" in text:
             assert "Ship?" in text and "yes" in text
-        update("agent_message_chunk", content={"type": "text", "text": "OK"})
+        if text == "split":
+            for part in ("first sk-pro", "j-abcde", "canaryxyz last"):
+                update("agent_message_chunk", content={"type": "text", "text": part})
+        else:
+            update("agent_message_chunk", content={"type": "text", "text": "OK"})
         update("usage_update", size=100, used=40, cost={"amount": 0.01, "currency": "USD"})
         send(id=packet["id"], result={"stopReason": "end_turn"})

@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from yaap.analysis import retrospective
@@ -214,7 +215,13 @@ class ACP:
                                 "tool_call": "tool_call",
                                 "tool_call_update": "tool_update",
                             }.get(name, "acp")
-                            await hub.emit(kind, packet=packet)
+                            await hub.emit(kind, packet=packet, observed=time.time())
+                            if kind in ("tool_call", "tool_update"):
+                                for item in update.get("content") or []:
+                                    if isinstance(item, dict) and item.get("type") == "diff":
+                                        await hub.emit(
+                                            "diff", toolCallId=update.get("toolCallId"), change=item
+                                        )
                             if kind == "text":
                                 chunks.append(update.get("content", {}).get("text", ""))
                             if "id" in packet:

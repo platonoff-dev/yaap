@@ -48,3 +48,24 @@ def test_cross_team_denied(tmp_path):
         store.send(first["agent"], "oops", store.agent(second["agent"]))
     assert not store.query(kind="message")
     store.db.close()
+
+
+def test_redaction_boundaries_and_idempotence():
+    scrub = Redactor(["opaque-value"])
+    for source in [
+        "--password canary",
+        "api-key=canary",
+        "Authorization: Basic canary",
+        "Cookie: session=canary; another=canary",
+        "X-Amz-Signature=canary",
+        "postgres://user:canary@host/db",
+        "secret='two words canary'",
+    ]:
+        once = scrub(source)
+        assert "canary" not in once
+        assert scrub(once) == once
+    assert scrub(["cli", "--token", "canary"]) == ["cli", "--token", MASK]
+    for secret in ["opaque-value", "sk-proj-canary123456789", "Bearer canary"]:
+        for offset in range(1, len(secret)):
+            chunks = scrub.fragments(["before " + secret[:offset], secret[offset:] + " after"])
+            assert chunks == ["before " + MASK, MASK + " after"]

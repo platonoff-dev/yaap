@@ -78,3 +78,16 @@ def test_mid_tool_hub_death(tmp_path):
         time.sleep(0.02)
     else:
         pytest.fail("orphaned provider")
+
+
+def test_split_redaction_at_ingest(tmp_path):
+    with running(tmp_path, *options(tmp_path)) as (c, _):
+        run = c.call("runs", {"provider": "fake", "prompt": "split"})["run"]
+        done = until(c, run, "final")
+        assert done["data"]["text"] == "first [REDACTED] last"
+        chunks = c.call("events", run=run, kind="text")
+        assert len(chunks) == 3
+        assert "canaryxyz" not in json.dumps(chunks)
+        assert c.call("events", run=run, kind="diff")[0]["data"]["change"]["newText"] == "bar"
+        for path in tmp_path.glob("hub.db*"):
+            assert b"canaryxyz" not in path.read_bytes()

@@ -5,6 +5,7 @@ import json
 import time
 from contextlib import suppress
 
+from .redact import DeltaBuffer
 from .store import Store, encode
 from .workspace import WorkspaceDriver, stop
 
@@ -141,6 +142,12 @@ class Hub:
         proc = None
         stderr = None
         job = None
+        pending = DeltaBuffer()
+
+        def flush():
+            for event in pending.flush(store.scrub):
+                self.rpc(job, "event", event)
+
         try:
             with store.db:
                 a = store.agent(key)
@@ -169,9 +176,27 @@ class Hub:
                 while line := await proc.stdout.readline():
                     msg = json.loads(line)
                     method = msg["method"]
+                    reply: dict
                     try:
                         with store.db:
-                            reply = {"result": self.rpc(job, method, msg["args"])}
+                            args = msg["args"]
+                            if (
+                                method == "event"
+                                and args["kind"] in ("text", "thought")
+                                and pending.append(args)
+                            ):
+                                reply = {"result": None}
+                                part = args["data"]["packet"]["params"]["update"]["content"]["text"]
+                                if (
+                                    part.endswith("\n")
+                                    or pending.size > 65536
+                                    or len(pending.events) >= 1024
+                                ):
+                                    flush()
+                            else:
+                                if pending.events:
+                                    flush()
+                                reply = {"result": self.rpc(job, method, args)}
                     except (ValueError, KeyError, TypeError) as exc:
                         if method == "finish":
                             raise
@@ -192,6 +217,7 @@ class Hub:
         except (Exception, asyncio.CancelledError) as exc:
             if job:
                 with store.db:
+                    flush()
                     store.finish(job, "error", {"message": f"{type(exc).__name__}: {exc}"})
             else:
                 raise
