@@ -1,0 +1,228 @@
+"""Event-driven dispatch, RPC authorization and resource lifetime."""
+
+import asyncio
+import json
+import time
+from contextlib import suppress
+
+from .store import Store, encode
+from .workspace import WorkspaceDriver, stop
+
+PROGRAMS = {"echo", "head", "worker", "reviewer", "approval", "failure", "analyst"}
+
+
+class Hub:
+    def __init__(self, store: Store, driver: WorkspaceDriver, providers: dict, timeout=300):
+        self.store = store
+        self.driver = driver
+        self.providers = providers
+        self.timeout = timeout
+        self.changed = asyncio.Event()
+        self.active: dict[str, asyncio.Task] = {}
+        self.closing = False
+
+    def notify(self):
+        self.changed.set()
+        self.changed = asyncio.Event()
+
+    def dispatch(self):
+        self.notify()
+        if self.closing:
+            return
+        for row in self.store.ready():
+            key = row["id"]
+            if key not in self.active:
+                self.active[key] = asyncio.create_task(self.turn(key))
+
+    def spawn(
+        self,
+        *,
+        prompt,
+        name="head",
+        provider="mock",
+        program="echo",
+        placement="new_pod",
+        parent=None,
+        revision=None,
+        target_run=None,
+    ):
+        if provider not in self.providers or program not in PROGRAMS:
+            raise ValueError("unknown provider or program")
+        if not all(isinstance(s, str) and s.strip() for s in (name, prompt)):
+            raise ValueError("expected name and prompt")
+        if parent and len(self.store.team(parent["run"])) >= 32:
+            raise ValueError("team limit reached")
+        extra = {}
+        if revision:
+            if (
+                placement != "same_pod"
+                or len(revision) != 40
+                or not all(c in "abcdef0123456789" for c in revision)
+            ):
+                raise ValueError("expected a full commit ID in same_pod")
+            extra["revision"] = revision
+        if program == "analyst":
+            if not target_run:
+                raise ValueError("analyst needs target_run")
+            extra["target_run"] = target_run
+        return self.store.create(
+            name,
+            provider,
+            program,
+            prompt,
+            parent,
+            placement,
+            parent["turn"] if parent else None,
+            extra,
+        )
+
+    def rpc(self, a, method, args):
+        store = self.store
+        turn = a["turn"]
+        if method == "event":
+            if args["kind"] in {
+                "spawn",
+                "ask_human",
+                "prompt",
+                "human_reply",
+                "final",
+                "error",
+                "result",
+                "chat",
+                "message",
+            }:
+                raise ValueError("reserved event")
+            store.event(a, args["kind"], args["data"], turn)
+            return None
+        if method == "finish":
+            outcome = args.pop("outcome")
+            if outcome not in ("final", "yield", "ask_human", "error"):
+                raise ValueError("invalid outcome")
+            store.finish(a, outcome, args)
+            return None
+        store.event(a, "rpc_call", {"method": method, "args": args}, turn)
+        if method == "spawn":
+            args.setdefault("provider", a["provider"])
+            result = self.spawn(parent=a, **args)
+        elif method in ("send", "report"):
+            report = method == "report"
+            target = a["parent"] if report else args["target"]
+            store.send(target, args["text"], a, turn, report)
+            result = {"queued": True}
+        elif method == "team":
+            result = store.team(a["run"])
+        elif method in ("list_runs", "list_failed_runs"):
+            result = store.runs(method == "list_failed_runs")
+        elif method in ("search_transcripts", "get_run_trace"):
+            result = store.query(**args)
+        else:
+            raise ValueError("unknown operation")
+        # A trace result can contain previous trace reads. Store references to prevent recursion.
+        audit = (
+            {"events": [r["seq"] for r in result]}
+            if method in ("get_run_trace", "search_transcripts")
+            else result
+        )
+        store.event(a, "rpc_result", {"method": method, "result": audit}, turn)
+        return result
+
+    async def turn(self, key):
+        store = self.store
+        proc = None
+        stderr = None
+        job = None
+        try:
+            with store.db:
+                a = store.agent(key)
+                cfg = self.providers[a["provider"]]
+                job = store.begin(
+                    key, {"provider": a["provider"], "model": cfg.get("model"), "auth": cfg["auth"]}
+                )
+            self.notify()
+            async with asyncio.timeout(self.timeout):
+                start = time.monotonic()
+                proc = await self.driver.start(job["pod"], cfg)
+                assert proc.stdin and proc.stdout and proc.stderr
+                stderr = asyncio.create_task(proc.stderr.read())
+                with store.db:
+                    store.event(
+                        job,
+                        "started",
+                        {"startup_ms": round((time.monotonic() - start) * 1000)},
+                        job["turn"],
+                    )
+                payload = {**job, "runtime": {"argv": cfg.get("argv")}}
+                proc.stdin.write(encode(payload).encode() + b"\n")
+                await proc.stdin.drain()
+                while line := await proc.stdout.readline():
+                    msg = json.loads(line)
+                    method = msg["method"]
+                    try:
+                        with store.db:
+                            reply = {"result": self.rpc(job, method, msg["args"])}
+                    except (ValueError, KeyError, TypeError) as exc:
+                        if method == "finish":
+                            raise
+                        reply = {"error": str(exc)}
+                        with store.db:
+                            store.event(job, "rpc_error", {"method": method, **reply}, job["turn"])
+                    if method != "event":
+                        self.dispatch()
+                    else:
+                        self.notify()
+                    proc.stdin.write(encode(reply).encode() + b"\n")
+                    await proc.stdin.drain()
+                    if method == "finish":
+                        return
+                raise RuntimeError(
+                    "worker disconnected: " + (await stderr).decode(errors="replace")
+                )
+        except (Exception, asyncio.CancelledError) as exc:
+            if job:
+                with store.db:
+                    store.finish(job, "error", {"message": f"{type(exc).__name__}: {exc}"})
+            else:
+                raise
+        finally:
+            if proc:
+                await stop(proc)
+            if stderr:
+                stderr.cancel()
+                with suppress(asyncio.CancelledError):
+                    await stderr
+            self.active.pop(key, None)
+            self.dispatch()
+
+    async def retire(self, run):
+        team = self.store.team(run)
+        if not team:
+            raise ValueError("unknown or retired run")
+        with self.store.db:
+            self.store.db.execute("UPDATE runs SET status='deleting' WHERE id=?", (run,))
+        pending = [self.active[a["id"]] for a in team if a["id"] in self.active]
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        for pod in {a["pod"] for a in team}:
+            await self.driver.delete(pod)
+        with self.store.db:
+            for a in team:
+                self.store.event(a, "retired", {})
+                self.active.pop(a["id"], None)
+            self.store.retire(run)
+        self.notify()
+
+    async def start(self):
+        self.store.recover()
+        for row in self.store.rows("SELECT id FROM runs WHERE status='deleting'"):
+            await self.retire(row["id"])
+        self.dispatch()
+
+    async def close(self):
+        self.closing = True
+        self.notify()
+        pending = list(self.active.values())
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        self.store.db.close()
