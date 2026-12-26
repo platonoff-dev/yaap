@@ -12,10 +12,12 @@ from .server import serve
 
 
 class Client:
-    def __init__(self, state):
+    def __init__(self, state, *, local=False):
         root = Path(state)
-        self.url = os.environ.get("YAAP_URL") or (root / "url").read_text().strip()
-        self.token = os.environ.get("YAAP_TOKEN") or (root / "token").read_text().strip()
+        self.url = (not local and os.environ.get("YAAP_URL")) or (root / "url").read_text().strip()
+        self.token = (not local and os.environ.get("YAAP_TOKEN")) or (
+            root / "token"
+        ).read_text().strip()
 
     def open(self, path, body=None, timeout=60, **query):
         url = (

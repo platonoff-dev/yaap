@@ -1,0 +1,8 @@
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata:
+  name: yaap-example
+  namespace: yaap-workers
+spec:
+  warmPoolRef:
+    name: yaap

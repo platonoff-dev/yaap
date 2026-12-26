@@ -6,6 +6,7 @@ import hmac
 import json
 import os
 import secrets
+import signal
 from pathlib import Path
 
 from aiohttp import web
@@ -127,8 +128,10 @@ async def serve(args):
     address = runner.addresses[0]
     (state / "url").write_text(f"http://127.0.0.1:{address[1]}")
     print(f"yaap listening on {args.host}:{address[1]}", flush=True)
+    shutdown = asyncio.Event()
+    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, shutdown.set)
     try:
-        await asyncio.Event().wait()
+        await shutdown.wait()
     finally:
         await hub.close()
         await runner.cleanup()

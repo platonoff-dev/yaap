@@ -1,0 +1,6 @@
+{
+  "claude":{"argv":["claude-agent-acp"],"auth":"pod-cli"},
+  "codex":{"argv":["codex-acp"],"auth":"pod-cli"},
+  "gemini":{"argv":["gemini","--acp"],"auth":"pod-cli"},
+  "opencode":{"argv":["opencode","acp"],"auth":"pod-cli"}
+}

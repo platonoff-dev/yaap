@@ -1,0 +1,5 @@
+{
+  "claude": {"argv":["claude-agent-acp"],"auth":"key","env":["ANTHROPIC_API_KEY"]},
+  "codex": {"argv":["codex-acp"],"auth":"key","env":["CODEX_API_KEY"]},
+  "gemini": {"argv":["gemini","--acp"],"auth":"key","env":["GEMINI_API_KEY"]}
+}

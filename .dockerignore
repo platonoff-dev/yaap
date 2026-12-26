@@ -1,0 +1,8 @@
+**
+!pyproject.toml
+!uv.lock
+!yaap/
+!yaap/*.py
+!yaap/schema.sql
+!deploy/
+!deploy/providers.pod.json

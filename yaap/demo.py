@@ -21,7 +21,7 @@ def running(state, *options):
         assert server.stdout
         if "listening" not in server.stdout.readline():
             raise RuntimeError("Hub did not start")
-        yield Client(state), server
+        yield Client(state, local=True), server
     finally:
         if server.poll() is None:
             server.send_signal(2)

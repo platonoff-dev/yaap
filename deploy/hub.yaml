@@ -1,0 +1,129 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: yaap
+  namespace: yaap-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: yaap-worker-manager
+  namespace: yaap-workers
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "watch", "list", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: yaap-worker-manager
+  namespace: yaap-workers
+subjects:
+  - kind: ServiceAccount
+    name: yaap
+    namespace: yaap-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: yaap-worker-manager
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: yaap-data
+  namespace: yaap-system
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yaap
+  namespace: yaap-system
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: yaap
+  template:
+    metadata:
+      labels:
+        app: yaap
+    spec:
+      serviceAccountName: yaap
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: hub
+          image: yaap-hub:dev
+          imagePullPolicy: IfNotPresent
+          args: ["--host", "0.0.0.0", "--driver", "k3s", "--namespace", "yaap-workers"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - containerPort: 8040
+          readinessProbe:
+            tcpSocket:
+              port: 8040
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: yaap-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: yaap
+  namespace: yaap-system
+spec:
+  selector:
+    app: yaap
+  ports:
+    - port: 8040
+      targetPort: 8040
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: isolated-workers
+  namespace: yaap-workers
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: private-hub
+  namespace: yaap-system
+spec:
+  podSelector:
+    matchLabels:
+      app: yaap
+  policyTypes: [Ingress]
