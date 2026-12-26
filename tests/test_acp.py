@@ -1,0 +1,80 @@
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from yaap.demo import running, until
+
+
+def options(tmp):
+    config = tmp / "test.json"
+    config.write_text(
+        json.dumps(
+            {"fake": {"argv": [sys.executable, str(Path(__file__).with_name("fixture_acp.py"))]}}
+        )
+    )
+    return ("--providers", str(config))
+
+
+def test_full_protocol(tmp_path):
+    with running(tmp_path, *options(tmp_path)) as (c, _):
+        run = c.call("runs", {"provider": "fake", "prompt": "ask"})["run"]
+        wait = until(c, run, "ask_human")
+        assert wait["data"]["question"] == "Ship?"
+        c.call("reply", {"wait": wait["data"]["wait"], "text": "yes"})
+        assert until(c, run, "final")["data"]["text"] == "OK"
+        trace = c.call("events", run=run)
+        assert {
+            "text",
+            "usage",
+            "thought",
+            "tool_update",
+            "stderr",
+            "permission",
+            "provider_prompt",
+        } <= {e["kind"] for e in trace}
+        raw = next(e for e in trace if e["kind"] == "tool_update")["data"]["packet"]["params"][
+            "update"
+        ]
+        assert raw["rawOutput"]["stdout"] == "done" and raw["content"][0]["type"] == "diff"
+        assert "fake-canary" not in json.dumps(trace)
+        other = c.call("runs", {"provider": "fake", "prompt": "spawn"})
+        child = until(c, other["run"], "spawn", after=trace[-1]["seq"] + 1)["data"]["child"]
+        assert until(c, other["run"], "final", child)["data"]["text"] == "Echo: do work"
+
+
+@pytest.mark.parametrize("mode", ["die", "malformed"])
+def test_broken_acp(tmp_path, mode):
+    with running(tmp_path, *options(tmp_path)) as (c, _):
+        run = c.call("runs", {"provider": "fake", "prompt": mode})["run"]
+        until(c, run, "error")
+        assert c.call("agents")[0]["state"] == "interrupted"
+        assert not c.call("events", kind="final")
+
+
+def test_mid_tool_hub_death(tmp_path):
+    opts = options(tmp_path)
+    with running(tmp_path, *opts) as (c, proc):
+        root = c.call("runs", {"provider": "fake", "prompt": "hang"})
+        event = until(c, root["run"], "tool_call", after=until(c, root["run"], "workspace")["seq"])
+        event = until(c, root["run"], "tool_call", after=event["seq"])
+        pid = event["data"]["packet"]["params"]["update"]["rawInput"]["pid"]
+        proc.kill()
+        proc.wait()
+    with running(tmp_path, *opts) as (c, _):
+        until(c, root["run"], "error")
+        assert len(c.call("events", kind="prompt")) == 1
+        assert c.call("agents")[0]["state"] == "interrupted"
+        c.call("resume", {"agent": root["agent"], "text": "recover"})
+        until(c, root["run"], "final", after=c.call("events", kind="error")[0]["seq"])
+    for _ in range(100):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.02)
+    else:
+        pytest.fail("orphaned provider")

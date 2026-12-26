@@ -1,0 +1,120 @@
+import json
+import os
+import sqlite3
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from urllib.error import HTTPError
+
+import pytest
+
+from yaap.demo import running, until
+
+
+def test_peer_review_chat_and_analysis(tmp_path):
+    with running(tmp_path) as (c, _):
+        root = c.call("runs", {"program": "head", "prompt": "fix the total"})
+        run = root["run"]
+        done = until(c, run, "final", root["agent"])
+        assert "Review passed" in done["data"]["text"]
+        members = {m["name"]: m for m in c.call("agents", run=run)}
+        worker, reviewer = members["worker"], members["reviewer"]
+        assert root["pod"] != worker["pod"] == reviewer["pod"]
+        repo = tmp_path / "pods" / worker["pod"]
+        trees = subprocess.check_output(["git", "-C", repo / "repo", "worktree", "list"], text=True)
+        assert worker["id"] in trees and reviewer["id"] in trees
+        assert len(trees.splitlines()) == 3
+        events = c.call("events", run=run)
+        assert [e["kind"] for e in events].count("prompt") == 5
+        assert [e["kind"] for e in events].count("result") == 2
+        assert any("price * quantity" in e["data"]["patch"] for e in events if e["kind"] == "diff")
+        tools = [e for e in events if e["kind"] == "tool_result"]
+        assert len(tools) == sum(e["kind"] == "tool_call" for e in events)
+        assert any("AssertionError" in e["data"]["stderr"] for e in tools)
+        assert any(e["agent"] == reviewer["id"] and "OK" in e["data"]["stderr"] for e in tools)
+        assert c.call("events", q="quantity", kind="diff", run=run)
+        with c.open("stream", follow=1, agent=reviewer["id"], after=done["seq"]) as stream:
+            c.call("chat", {"agent": reviewer["id"], "text": "status please"})
+            for line in stream:
+                event = json.loads(line)
+                if event["kind"] == "text":
+                    assert "status please" in event["data"]["text"]
+                    break
+            else:
+                pytest.fail("stream ended early")
+        until(c, run, "final", reviewer["id"], after=done["seq"])
+        c.call("retire", {"run": run})
+        assert not list((tmp_path / "pods").iterdir())
+        assert not c.call("agents")
+        assert c.call("events", run=run, kind="diff")
+        analyst = c.call("runs", {"program": "analyst", "target_run": run, "prompt": "analyze"})
+        report = until(c, analyst["run"], "analysis")["data"]
+        assert len(report["agents"]) == 3 and report["diffs"] and len(report["failed_tools"]) == 1
+        assert len(report["tools"]) >= len(tools)
+
+
+def test_sigkill_wait_and_redaction(tmp_path):
+    canary = "sk-proj-testcanary897234"
+    with running(tmp_path) as (c, proc):
+        run = c.call("runs", {"program": "approval", "prompt": "prepare " + canary})["run"]
+        wait = until(c, run, "ask_human")["data"]["wait"]
+        proc.kill()
+        assert proc.wait() == -9
+    with running(tmp_path) as (c, _):
+        assert c.call("agents")[0]["wait_id"] == wait
+        c.call("reply", {"wait": wait, "text": "go Bearer " + canary})
+        final = until(c, run, "final")
+        assert "Resumed" in final["data"]["text"]
+        with pytest.raises(HTTPError, match="400"):
+            c.call("reply", {"wait": wait, "text": "again"})
+        rows = c.call("events", run=run)
+        for kind in ("step", "human_reply", "ask_human", "final"):
+            assert sum(e["kind"] == kind for e in rows) == 1
+        assert sum(e["kind"] == "prompt" for e in rows) == 2
+        assert canary not in json.dumps(rows)
+        for path in tmp_path.glob("hub.db*"):
+            assert canary.encode() not in path.read_bytes()
+        assert not c.call("events", q="testcanary897234")
+
+
+def test_failed_runs(tmp_path):
+    with running(tmp_path) as (c, _):
+        run = c.call("runs", {"program": "failure", "prompt": "fail test"})["run"]
+        until(c, run, "error")
+        assert [r["id"] for r in c.call("runs", failed=1)] == [run]
+        other = c.call("runs", {"program": "analyst", "prompt": "why?", "target_run": run})
+        result = until(c, other["run"], "analysis")["data"]
+        assert "fixture failure" in result["errors"][0]
+        assert result["failed_tools"]
+        assert any("sys.exit" in cmd[-1] for cmd in result["tools"])
+        assert (
+            c.call("events", run=other["run"], kind="rpc_call")[0]["data"]["method"]
+            == "get_run_trace"
+        )
+
+
+def test_churn(tmp_path):
+    count = int(os.getenv("YAAP_CHURN", "12"))
+    with running(tmp_path) as (c, _):
+
+        def one(i):
+            r = c.call("runs", {"prompt": str(i)})
+            until(c, r["run"], "final")
+            c.call("retire", {"run": r["run"]})
+
+        with ThreadPoolExecutor(6) as pool:
+            list(pool.map(one, range(count)))
+        assert c.call("agents") == []
+        assert not list((tmp_path / "pods").iterdir())
+        with sqlite3.connect(tmp_path / "hub.db") as db:
+            assert db.execute("select count(*) from inbox").fetchone() == (0,)
+            assert db.execute("select count(*) from runs where status='retired'").fetchone() == (
+                count,
+            )
+            assert db.execute("pragma integrity_check").fetchone() == ("ok",)
+
+
+def test_operator_auth(tmp_path):
+    with running(tmp_path) as (c, _):
+        c.token = "wrong"
+        with pytest.raises(HTTPError, match="401"):
+            c.call("agents")
