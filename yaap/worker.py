@@ -75,6 +75,7 @@ async def prepare(job, hub):
     await hub.emit(
         "workspace",
         path=str(target),
+        source=(root / "source.ref").read_text() if (root / "source.ref").is_file() else "fixture",
         revision=(await hub.tool(["git", "rev-parse", "HEAD"])).strip(),
     )
 

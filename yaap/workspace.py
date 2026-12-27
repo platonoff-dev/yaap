@@ -63,7 +63,25 @@ if path.exists() or (pathlib.Path("repo/.git/worktrees") / path.name).exists():
 """
 
 
-def bundle(repo: Path | None) -> bytes:
+def snapshot(repo: Path | None, state: Path, scope: dict, active: bool) -> bytes:
+    """Keep a single committed source for all live teams under this state directory."""
+    profile = state / "workspace.json"
+    saved = json.loads(profile.read_text()) if active and profile.exists() else {}
+    revision = saved.pop("revision", None)
+    if saved and saved != scope:
+        raise ValueError("retire live teams before changing workspace configuration")
+    if repo and not revision:
+        revision = subprocess.check_output(
+            ["git", "-C", str(repo), "rev-parse", "--verify", "HEAD^{commit}"], text=True
+        ).strip()
+    payload = bundle(repo, revision)
+    temp = state / "workspace.tmp"
+    temp.write_text(json.dumps({**scope, "revision": revision}))
+    temp.replace(profile)
+    return payload
+
+
+def bundle(repo: Path | None, revision: str | None = None) -> bytes:
     app = io.BytesIO()
     with zipfile.ZipFile(app, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("__main__.py", ENTRY)
@@ -86,8 +104,9 @@ def bundle(repo: Path | None) -> bytes:
 
         add("worker.pyz", app.getvalue())
         if repo:
+            add("source.ref", (revision or "HEAD").encode())
             data = subprocess.check_output(
-                ["git", "-C", str(repo), "archive", "--prefix=repo/", "HEAD"]
+                ["git", "-C", str(repo), "archive", "--prefix=repo/", revision or "HEAD"]
             )
             with tarfile.open(fileobj=io.BytesIO(data)) as src:
                 for member in src:

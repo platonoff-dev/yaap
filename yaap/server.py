@@ -14,7 +14,7 @@ from aiohttp import web
 from .hub import CleanupError, Hub
 from .redact import Redactor
 from .store import Store, encode
-from .workspace import Kubernetes, Local, bundle
+from .workspace import Kubernetes, Local, snapshot
 
 
 def application(hub: Hub, token: str, ci_token: str = ""):
@@ -154,11 +154,7 @@ async def serve(args):
         "namespace": args.namespace if args.driver == "k3s" else None,
         "repository": str(args.repo.resolve()) if args.repo else None,
     }
-    profile = state / "workspace.json"
-    if profile.exists() and json.loads(profile.read_text()) != scope and store.team():
-        raise ValueError("retire live teams before changing workspace configuration")
-    profile.write_text(encode(scope))
-    payload = bundle(args.repo)
+    payload = snapshot(args.repo, state, scope, bool(store.team()))
     driver = (
         Kubernetes(args.namespace, args.image, args.runtime_class, payload)
         if args.driver == "k3s"

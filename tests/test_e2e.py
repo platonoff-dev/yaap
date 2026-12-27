@@ -292,3 +292,56 @@ def test_replace_live_members(tmp_path):
             assert not (pod / child["agent"]).exists()
         assert len(c.call("events", kind="removed")) == 6
         c.call("retire", {"run": run})
+
+
+def test_snapshot_is_pinned_across_restart(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    state = tmp_path / "hub"
+    options = ("--repo", str(repo))
+
+    def git(*args):
+        return subprocess.check_output(
+            [
+                "git",
+                "-C",
+                repo,
+                "-c",
+                "user.name=yaap",
+                "-c",
+                "user.email=yaap@localhost",
+                "-c",
+                "commit.gpgSign=false",
+                *args,
+            ],
+            text=True,
+        ).strip()
+
+    git("init", "-q")
+    tracked = repo / "service"
+    tracked.write_text("v1")
+    tracked.chmod(0o755)
+    git("add", "service")
+    git("commit", "-qm", "first")
+    first = git("rev-parse", "HEAD")
+    tracked.write_text("unsaved")
+    (repo / "untracked").write_text("private")
+    with running(state, *options) as (c, _):
+        root = c.call("runs", {"prompt": "approval", "program": "approval"})
+        until(c, root["run"], "ask_human")
+    tracked.write_text("v2")
+    git("commit", "-qam", "second")
+    with running(state, *options) as (c, _):
+        child = c.call("spawn", {"parent": root["agent"], "prompt": "verify"})
+        until(c, root["run"], "final", child["agent"])
+        for agent in (root, child):
+            workspace = state / "pods" / agent["pod"] / agent["agent"]
+            assert (workspace / "service").read_text() == "v1"
+            assert os.access(workspace / "service", os.X_OK)
+            assert not (workspace / "untracked").exists()
+        assert {e["data"]["source"] for e in c.call("events", kind="workspace")} == {first}
+        c.call("retire", {"run": root["run"]})
+    with running(state, *options) as (c, _):
+        new = c.call("runs", {"prompt": "refresh"})
+        until(c, new["run"], "final")
+        assert (state / "pods" / new["pod"] / new["agent"] / "service").read_text() == "v2"
