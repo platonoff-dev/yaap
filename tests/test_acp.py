@@ -3,6 +3,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from urllib.error import HTTPError
 
 import pytest
 
@@ -134,3 +135,25 @@ def test_stalled_provider_releases_mailbox_on_early_reply(tmp_path):
         assert not c.call("events", kind="error")
         c.call("retire", {"run": r["run"]})
         assert not list((tmp_path / "pods").iterdir())
+
+
+def test_single_use_operator_permissions(tmp_path):
+    opts = options(tmp_path)
+    path = Path(opts[1])
+    cfg = json.loads(path.read_text())
+    cfg["fake"]["permissions"] = "manual"
+    path.write_text(json.dumps(cfg))
+    with running(tmp_path, *opts) as (c, _):
+        for text, decision in [("manual", "allow_once"), ("deny", "cancel")]:
+            r = c.call("runs", {"provider": "fake", "prompt": text})
+            req = until(c, r["run"], "permission_request", timeout=5)
+            (pending,) = c.call("permissions")
+            assert pending == req["data"] and "fake-canary" not in json.dumps(pending)
+            with pytest.raises(HTTPError, match="400"):
+                c.call("decide", {"id": pending["id"], "decision": "allow_always"})
+            body = {"id": pending["id"], "decision": decision}
+            c.call("decide", body)
+            until(c, r["run"], "final")
+            with pytest.raises(HTTPError, match="400"):
+                c.call("decide", body)
+            assert not c.call("permissions")

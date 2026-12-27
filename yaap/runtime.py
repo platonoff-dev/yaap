@@ -254,11 +254,22 @@ class ACP:
                                 chunks.append(update.get("content", {}).get("text", ""))
                             if "id" in packet:
                                 if packet["method"] == "session/request_permission":
-                                    await send(
-                                        id=packet["id"],
-                                        result={"outcome": {"outcome": "cancelled"}},
-                                    )
-                                    await hub.emit("permission", decision="cancelled")
+                                    request = packet["params"]
+                                    choices = [
+                                        option["optionId"]
+                                        for option in request.get("options", [])
+                                        if option.get("kind") == "allow_once"
+                                        and option.get("optionId")
+                                    ]
+                                    answer = {"outcome": "cancelled"}
+                                    if (
+                                        len(choices) == 1
+                                        and await hub.call("permission", request=request)
+                                        == "allow_once"
+                                    ):
+                                        answer = {"outcome": "selected", "optionId": choices[0]}
+                                    await send(id=packet["id"], result={"outcome": answer})
+                                    await hub.emit("permission", decision=answer["outcome"])
                                 else:
                                     await send(
                                         id=packet["id"],

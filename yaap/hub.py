@@ -6,7 +6,7 @@ import time
 from contextlib import suppress
 
 from .redact import DeltaBuffer
-from .store import Store, encode
+from .store import Store, encode, ident
 from .workspace import WorkspaceDriver, stop
 
 PROGRAMS = {
@@ -48,6 +48,7 @@ class Hub:
         self.active: dict[str, asyncio.Task] = {}
         self.closing = False
         self.retiring: set[str] = set()
+        self.permissions: dict[str, tuple[dict, asyncio.Future]] = {}
 
     def notify(self):
         self.changed.set()
@@ -171,6 +172,40 @@ class Hub:
         store.event(a, "rpc_result", {"method": method, "result": audit}, turn)
         return result
 
+    async def permission(self, job, request):
+        """Only an operator can resolve a live, single-use permission request."""
+        key = ident("p")
+        info = {
+            "id": key,
+            "run": job["run"],
+            "agent": job["id"],
+            "turn": job["turn"],
+            "request": self.store.scrub(request),
+        }
+        future = asyncio.get_running_loop().create_future()
+        with self.store.db:
+            self.store.event(job, "permission_request", info, job["turn"])
+        self.permissions[key] = (info, future)
+        self.notify()
+        try:
+            return await future
+        finally:
+            self.permissions.pop(key, None)
+
+    def decide(self, key, decision):
+        if decision not in ("allow_once", "cancel") or key not in self.permissions:
+            raise ValueError("unknown permission or decision")
+        info, future = self.permissions[key]
+        if future.done():
+            raise ValueError("permission already resolved")
+        self.store.event(
+            self.store.agent(info["agent"]),
+            "operator_decision",
+            {"id": key, "decision": decision},
+            info["turn"],
+        )
+        future.set_result(decision)
+
     async def turn(self, key):
         store = self.store
         proc = None
@@ -215,6 +250,15 @@ class Hub:
                     msg = json.loads(line)
                     method = msg["method"]
                     reply: dict
+                    if method == "permission":
+                        with store.db:
+                            flush()
+                        decision = "cancel"
+                        if not suspended and cfg.get("permissions") == "manual":
+                            decision = await self.permission(job, msg["args"]["request"])
+                        proc.stdin.write(encode({"result": decision}).encode() + b"\n")
+                        await proc.stdin.drain()
+                        continue
                     try:
                         with store.db:
                             if suspended and method not in ("event", "finish"):

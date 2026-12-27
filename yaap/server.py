@@ -40,6 +40,10 @@ def application(hub: Hub, token: str, ci_token: str = ""):
         query = dict(request.query)
         if path == "/runs":
             return web.json_response(store.runs(query.get("failed") == "1"))
+        if path == "/permissions":
+            return web.json_response(
+                [info for info, task in hub.permissions.values() if not task.done()]
+            )
         if path == "/agents":
             return web.json_response(store.team(query.get("run", "")))
         if path == "/events":
@@ -85,6 +89,8 @@ def application(hub: Hub, token: str, ci_token: str = ""):
                     ):
                         raise ValueError("expected wait and CI status")
                     store.answer(body["wait"], body["status"], ci=True)
+                elif request.path == "/decide":
+                    hub.decide(body["id"], body["decision"])
                 elif request.path == "/reply":
                     store.answer(body["wait"], body["text"])
                 elif request.path == "/chat":
@@ -98,9 +104,19 @@ def application(hub: Hub, token: str, ci_token: str = ""):
             hub.dispatch()
         return web.json_response(result)
 
-    for path in ("runs", "agents", "events", "stream"):
+    for path in ("runs", "agents", "events", "stream", "permissions"):
         app.router.add_get("/" + path, get)
-    for path in ("runs", "chat", "reply", "retire", "resume", "signal", "spawn", "remove"):
+    for path in (
+        "runs",
+        "chat",
+        "reply",
+        "retire",
+        "resume",
+        "signal",
+        "spawn",
+        "remove",
+        "decide",
+    ):
         app.router.add_post("/" + path, post)
     return app
 

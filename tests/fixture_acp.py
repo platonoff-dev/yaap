@@ -71,8 +71,22 @@ for line in sys.stdin:
             content=[{"type": "diff", "path": "src.py", "oldText": "foo", "newText": "bar"}],
             rawOutput={"stdout": "done", "stderr": "test", "exitCode": 0},
         )
-        send(id=99, method="session/request_permission", params={"options": []})
-        assert json.loads(sys.stdin.readline())["result"]["outcome"]["outcome"] == "cancelled"
+        send(
+            id=99,
+            method="session/request_permission",
+            params={
+                "options": [
+                    {"optionId": "yes", "kind": "allow_once"},
+                    {"optionId": "forever", "kind": "allow_always"},
+                ],
+                "toolCall": {"title": "Fixture read", "rawInput": {"apiKey": "fake-canary"}},
+            },
+        )
+        outcome = json.loads(sys.stdin.readline())["result"]["outcome"]
+        if text == "manual":
+            assert outcome == {"outcome": "selected", "optionId": "yes"}
+        else:
+            assert outcome["outcome"] == "cancelled"
         assert mcp("team")
         assert mcp("list_runs")
         if text in ("ask", "ask-hang"):
