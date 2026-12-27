@@ -8,6 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from yaap import swarm
 from yaap.analysis import retrospective
 from yaap.bridge import TOOLS
 
@@ -22,6 +23,10 @@ class Mock:
         cp = job["checkpoint"]
         if msg.get("kind") == "chat":
             result = "Direct reply: " + text
+        elif role == "swarm":
+            return await swarm.coordinate(job, hub)
+        elif role == "candidate":
+            return await swarm.candidate(job, hub)
         elif role in ("head", "release"):
             if not cp:
                 child = await hub.call(

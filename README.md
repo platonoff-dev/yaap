@@ -49,6 +49,8 @@ uv run yaap reply "$wait_id" 'approved'
 uv run yaap trace --run "$approval"
 ```
 
+To exercise parallel changes use `uv run yaap run --program swarm 'Compare fixes'` with Git 2.38+. Two workers test alternative edits on separate worktrees. The coordinator uses git merge-tree to detect the conflict without touching its index. Inspect the diff events and reply to its wait with `multiply` or `formula`. The coordinator fast-forwards only to the selected candidate and reruns the suite.
+
 Retirement **deletes worktrees and worker Pods**. Save changes first. Sanitized events remain searchable.
 
 ```sh

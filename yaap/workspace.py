@@ -60,7 +60,14 @@ def bundle(repo: Path | None) -> bytes:
     app = io.BytesIO()
     with zipfile.ZipFile(app, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("__main__.py", ENTRY)
-        for file in ("__init__.py", "worker.py", "runtime.py", "bridge.py", "analysis.py"):
+        for file in (
+            "__init__.py",
+            "worker.py",
+            "runtime.py",
+            "bridge.py",
+            "analysis.py",
+            "swarm.py",
+        ):
             z.write(Path(__file__).with_name(file), "yaap/" + file)
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz") as tar:

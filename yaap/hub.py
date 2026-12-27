@@ -9,7 +9,19 @@ from .redact import DeltaBuffer
 from .store import Store, encode
 from .workspace import WorkspaceDriver, stop
 
-PROGRAMS = {"echo", "head", "worker", "reviewer", "approval", "failure", "analyst", "release", "qa"}
+PROGRAMS = {
+    "echo",
+    "head",
+    "worker",
+    "reviewer",
+    "approval",
+    "failure",
+    "analyst",
+    "release",
+    "qa",
+    "swarm",
+    "candidate",
+}
 
 
 class Hub:

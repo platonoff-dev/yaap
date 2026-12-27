@@ -167,3 +167,30 @@ def test_missing_workspace_restart_and_empty_retirement(tmp_path):
         assert not path.exists()
         c.call("retire", {"run": root["run"]})
         assert not c.call("agents")
+
+
+def test_parallel_conflict_survives_restart(tmp_path):
+    with running(tmp_path) as (c, p):
+        root = c.call("runs", {"program": "swarm", "prompt": "Compare competing fixes"})
+        run = root["run"]
+        wait = until(c, run, "ask_human")
+        members = c.call("agents", run=run)
+        assert len(members) == 3 and len({a["pod"] for a in members}) == 1
+        (conflict,) = c.call("events", run=run, kind="conflict")
+        assert "CONFLICT" in conflict["data"]["detail"]
+        assert len(c.call("events", run=run, kind="diff")) == 2
+        p.kill()
+        p.wait()
+    with running(tmp_path) as (c, _):
+        c.call("reply", {"wait": wait["data"]["wait"], "text": "maybe"})
+        new = until(c, run, "ask_human", after=wait["seq"])
+        assert new["data"]["wait"] != wait["data"]["wait"]
+        c.call("reply", {"wait": new["data"]["wait"], "text": "formula"})
+        result = until(c, run, "final", root["agent"])
+        assert conflict["data"]["commits"]["formula"] in result["data"]["text"]
+        assert len(c.call("events", run=run, kind="conflict")) == 1
+        path = tmp_path / "pods" / root["pod"] / root["agent"]
+        assert "quantity * price" in (path / "billing.py").read_text()
+        assert len(c.call("events", run=run, kind="result")) == 2
+        c.call("retire", {"run": run})
+        assert not list((tmp_path / "pods").iterdir())
