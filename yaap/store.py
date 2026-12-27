@@ -87,6 +87,8 @@ class Store:
         )
 
     def enqueue(self, a: Record, message: Record):
+        if a["state"] == "removing":
+            raise ValueError("agent is being removed")
         if not isinstance(message["text"], str) or not message["text"].strip():
             raise ValueError("message must be a nonempty string")
         if self.rows("SELECT id FROM runs WHERE id=? AND status='deleting'", a["run"]):

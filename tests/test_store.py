@@ -69,3 +69,33 @@ def test_redaction_boundaries_and_idempotence():
         for offset in range(1, len(secret)):
             chunks = scrub.fragments(["before " + secret[:offset], secret[offset:] + " after"])
             assert chunks == ["before " + MASK, MASK + " after"]
+
+
+def test_cleanup_failure_is_retryable_and_does_not_block_start(tmp_path):
+    import asyncio
+
+    from yaap.hub import Hub
+    from yaap.workspace import Local
+
+    class FailingLocal(Local):
+        async def delete(self, pod):
+            raise RuntimeError("lost connection, token=canary")
+
+    async def exercise():
+        store = Store(tmp_path / "db", Redactor())
+        with store.db:
+            root = store.create("a", "mock", "echo", "work")
+            store.db.execute("UPDATE runs SET status='deleting'")
+        hub = Hub(store, FailingLocal(tmp_path, b""), {})
+        await hub.start()
+        assert store.runs()[0]["status"] == "deleting"
+        assert "canary" not in json.dumps(store.query(kind="cleanup_error"))
+        assert len(store.query(kind="cleanup_error")) == 1
+        assert not hub.active
+        hub.driver = Local(tmp_path, b"")
+        await hub.retire(root["run"])
+        assert store.runs()[0]["status"] == "retired"
+        assert not store.team()
+        await hub.close()
+
+    asyncio.run(exercise())

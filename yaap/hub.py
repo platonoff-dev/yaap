@@ -25,6 +25,10 @@ PROGRAMS = {
 }
 
 
+class CleanupError(RuntimeError):
+    """Resource cleanup can be retried without re-running an agent."""
+
+
 class Hub:
     def __init__(
         self,
@@ -108,7 +112,7 @@ class Hub:
             prompt,
             parent,
             placement,
-            parent["turn"] if parent else None,
+            parent.get("turn") if parent else None,
             extra,
         )
 
@@ -271,6 +275,51 @@ class Hub:
             self.active.pop(key, None)
             self.dispatch()
 
+    def attach(self, parent, **options):
+        a = self.store.agent(parent)
+        if a["state"] == "removing" or not self.store.query(
+            agent=parent, kind="workspace", limit=1
+        ):
+            raise ValueError("parent must have an active workspace")
+        return self.spawn(parent=a, **options)
+
+    async def remove(self, key):
+        """Remove one leaf, retaining its team and immutable events."""
+        store = self.store
+        a = store.agent(key)
+        run = a["run"]
+        if run in self.retiring:
+            raise ValueError("team cleanup already in progress")
+        if not a["parent"] or store.rows("SELECT 1 FROM agents WHERE parent=?", key):
+            raise ValueError("remove leaf agents only, or retire the whole run")
+        if a["state"] not in ("idle", "removing", "interrupted") or store.rows(
+            "SELECT 1 FROM inbox WHERE agent=?", key
+        ):
+            raise ValueError("cannot discard pending work")
+        self.retiring.add(run)
+        try:
+            with store.db:
+                store.db.execute("UPDATE agents SET state='removing' WHERE id=?", (key,))
+            if task := self.active.get(key):
+                await task
+            shared = store.rows("SELECT 1 FROM agents WHERE pod=? AND id!=?", a["pod"], key)
+            try:
+                if shared:
+                    await self.driver.remove_tree(a["pod"], key)
+                else:
+                    await self.driver.delete(a["pod"])
+            except (RuntimeError, OSError) as exc:
+                with store.db:
+                    store.event(a, "cleanup_error", {"message": str(exc)})
+                self.notify()
+                raise CleanupError("remove failed, inspect cleanup_error and retry") from exc
+            with store.db:
+                store.event(a, "removed", {"shared": bool(shared)})
+                store.db.execute("DELETE FROM agents WHERE id=?", (key,))
+            self.notify()
+        finally:
+            self.retiring.discard(run)
+
     async def retire(self, run):
         if not isinstance(run, str) or not run or run in self.retiring:
             raise ValueError("invalid run or retirement in progress")
@@ -290,8 +339,17 @@ class Hub:
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
-        for pod in {a["pod"] for a in team}:
-            await self.driver.delete(pod)
+        failed = False
+        for pod, owner in {a["pod"]: a for a in team}.items():
+            try:
+                await self.driver.delete(pod)
+            except (RuntimeError, OSError) as exc:
+                failed = True
+                with self.store.db:
+                    self.store.event(owner, "cleanup_error", {"message": str(exc)})
+        if failed:
+            self.notify()
+            raise CleanupError("retirement incomplete, inspect cleanup_error and retry")
         with self.store.db:
             for a in team:
                 self.store.event(a, "retired", {})
@@ -302,7 +360,12 @@ class Hub:
     async def start(self):
         self.store.recover()
         for row in self.store.rows("SELECT id FROM runs WHERE status='deleting'"):
-            await self.retire(row["id"])
+            with suppress(CleanupError):
+                await self.retire(row["id"])
+        for row in self.store.rows("""SELECT a.id FROM agents a JOIN runs r ON r.id=a.run
+                                    WHERE a.state='removing' AND r.status!='deleting'"""):
+            with suppress(CleanupError):
+                await self.remove(row["id"])
         self.dispatch()
 
     async def close(self):

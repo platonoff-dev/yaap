@@ -56,6 +56,13 @@ os.makedirs('repo', exist_ok=True)
 """
 
 
+REMOVE_TREE = """import pathlib, subprocess, sys
+path = pathlib.Path.cwd() / sys.argv[1]
+if path.exists() or (pathlib.Path("repo/.git/worktrees") / path.name).exists():
+    subprocess.run(["git","-C","repo","worktree","remove","--force",str(path)],check=True)
+"""
+
+
 def bundle(repo: Path | None) -> bytes:
     app = io.BytesIO()
     with zipfile.ZipFile(app, "w", zipfile.ZIP_DEFLATED) as z:
@@ -93,6 +100,7 @@ def bundle(repo: Path | None) -> bytes:
 
 class WorkspaceDriver(Protocol):
     async def start(self, pod: str, cfg: dict, *, existing: bool) -> asyncio.subprocess.Process: ...
+    async def remove_tree(self, pod: str, agent: str) -> None: ...
     async def delete(self, pod: str) -> None: ...
 
 
@@ -149,6 +157,18 @@ class Local:
         for key in cfg.get("env", []):
             env[key] = os.environ[key]
         return await launch(sys.executable, "-I", str(path / "worker.pyz"), env=env, cwd=path)
+
+    async def remove_tree(self, pod, agent):
+        path = self.base / pod
+        await command(
+            sys.executable,
+            "-I",
+            "-c",
+            REMOVE_TREE,
+            agent,
+            cwd=path,
+            env={"HOME": str(path), "PATH": os.environ["PATH"]},
+        )
 
     async def delete(self, pod):
         for name in (pod, pod + ".tmp"):
@@ -238,6 +258,9 @@ class Kubernetes:
             )
             self.ready.add(pod)
         return await launch(*self.k, "exec", "-i", pod, "--", "python3", "-I", "/work/worker.pyz")
+
+    async def remove_tree(self, pod, agent):
+        await command(*self.k, "exec", pod, "--", "python3", "-I", "-c", REMOVE_TREE, agent)
 
     async def delete(self, pod):
         await command(

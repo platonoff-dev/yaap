@@ -54,7 +54,18 @@ uv run yaap trace --run "$approval"
 
 To exercise parallel changes use `uv run yaap run --program swarm 'Compare fixes'` with Git 2.38+. Two workers test alternative edits on separate worktrees. The coordinator uses git merge-tree to detect the conflict without touching its index. Inspect the diff events and reply to its wait with `multiply` or `formula`. The coordinator fast-forwards only to the selected candidate and reruns the suite.
 
-Retirement **deletes worktrees and worker Pods**. Save changes first. Sanitized events remain searchable.
+To rotate a single team member while the rest keep working, use the coordinator's agent ID as PARENT. A same-Pod helper starts at the snapshot's HEAD by default. Pass `--revision` with a full commit ID to review a sibling's committed fix.
+
+```sh
+helper=$(uv run yaap spawn "$PARENT" 'Check the change' --placement same_pod | jq -r .agent)
+uv run yaap agents
+# Once the helper is idle
+uv run yaap remove "$helper"
+```
+
+Use `--placement new_pod` for a separate workspace. The default mock echoes its prompt. Select a configured provider with `--provider` for a live turn. Only leaves without pending work can be removed individually. Failed cleanup remains visible through cleanup_error events and is retried at startup. You can repeat the same cleanup command.
+
+Removal and retirement **delete worktrees and worker Pods**. Save changes first. Sanitized events remain searchable.
 
 ```sh
 uv run yaap retire "$run"
@@ -84,7 +95,7 @@ operator CLI ── authenticated HTTP / NDJSON ── hub ── SQLite WAL + F
 
 ## Transcript access
 
-GET /runs, /agents, /events and /stream accept the operator bearer token. Use run, agent, kind, q and an exclusive after sequence for event queries. /events returns up to 200 records by default, 1,000 maximum. /stream returns NDJSON and accepts follow=1. The CLI's trace command collects all pages. POST /runs, /chat, /reply, /resume and /retire mirror the CLI. The ACP session offers team, spawn, send, report, ask_human, list_runs, list_failed_runs, search_transcripts and get_run_trace as MCP tools.
+GET /runs, /agents, /events and /stream accept the operator bearer token. Use run, agent, kind, q and an exclusive after sequence for event queries. /events returns up to 200 records by default, 1,000 maximum. /stream returns NDJSON and accepts follow=1. The CLI's trace command collects all pages. POST /runs, /spawn, /remove, /chat, /reply, /resume and /retire mirror the CLI. The ACP session offers team, spawn, send, report, ask_human, list_runs, list_failed_runs, search_transcripts and get_run_trace as MCP tools.
 
 Events include sequence, time, run, agent, pod, turn, kind and JSON data. Full sanitized ACP packets retain vendor extensions. A trace read records event references to avoid recursively copying history. Reasoning, system context, diffs, costs and usage are available only to the extent the provider emits them. No private chain of thought or proprietary session files are extracted. Raw tool streams can contain sensitive material. Redaction is best effort, including common credential fields, known configured key values and adjacent text fragments. It cannot catch arbitrary encodings, every chunk boundary or files written directly by tools. Text chunks can wait in memory until a line or protocol boundary. Abrupt failure can lose uncommitted buffers. Keep the database, backups and exports private.
 

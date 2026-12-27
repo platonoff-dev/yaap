@@ -262,3 +262,31 @@ def test_ci_disabled_by_default(tmp_path, monkeypatch):
             c.call("runs", {"program": "ci", "prompt": "Verify build"})
         with pytest.raises(HTTPError, match="401"):
             c.call("signal", {"wait": "x", "status": "failed"})
+
+
+def test_replace_live_members(tmp_path):
+    with running(tmp_path) as (c, _):
+        root = c.call("runs", {"prompt": "base"})
+        run = root["run"]
+        until(c, run, "final")
+        pod = tmp_path / "pods" / root["pod"]
+        for placement in ("same_pod", "new_pod") * 3:
+            child = c.call(
+                "spawn",
+                {
+                    "parent": root["agent"],
+                    "name": "helper",
+                    "prompt": "review",
+                    "placement": placement,
+                },
+            )
+            until(c, run, "final", child["agent"])
+            with pytest.raises(HTTPError, match="400"):
+                c.call("remove", {"agent": root["agent"]})
+            c.call("remove", {"agent": child["agent"]})
+            assert len(c.call("agents")) == 1
+            assert list((tmp_path / "pods").iterdir()) == [pod]
+            assert len(list((pod / "repo" / ".git" / "worktrees").iterdir())) == 1
+            assert not (pod / child["agent"]).exists()
+        assert len(c.call("events", kind="removed")) == 6
+        c.call("retire", {"run": run})

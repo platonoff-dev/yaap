@@ -11,7 +11,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from .hub import Hub
+from .hub import CleanupError, Hub
 from .redact import Redactor
 from .store import Store, encode
 from .workspace import Kubernetes, Local, bundle
@@ -28,6 +28,8 @@ def application(hub: Hub, token: str, ci_token: str = ""):
             raise web.HTTPUnauthorized()
         try:
             return await handler(request)
+        except CleanupError as exc:
+            raise web.HTTPServiceUnavailable(text=str(exc)) from exc
         except (TypeError, KeyError, ValueError) as exc:
             raise web.HTTPBadRequest(text=store.scrub.text(str(exc))) from exc
 
@@ -65,12 +67,16 @@ def application(hub: Hub, token: str, ci_token: str = ""):
         result = {"ok": True}
         if request.path == "/retire":
             await hub.retire(body["run"])
+        elif request.path == "/remove":
+            await hub.remove(body["agent"])
         else:
             with store.db:
                 if request.path == "/runs":
                     if "parent" in body:
                         raise ValueError("only agents can spawn children")
                     result = hub.spawn(**body)
+                elif request.path == "/spawn":
+                    result = hub.attach(**body)
                 elif request.path == "/signal":
                     if set(body) != {"wait", "status"} or body["status"] not in (
                         "passed",
@@ -94,7 +100,7 @@ def application(hub: Hub, token: str, ci_token: str = ""):
 
     for path in ("runs", "agents", "events", "stream"):
         app.router.add_get("/" + path, get)
-    for path in ("runs", "chat", "reply", "retire", "resume", "signal"):
+    for path in ("runs", "chat", "reply", "retire", "resume", "signal", "spawn", "remove"):
         app.router.add_post("/" + path, post)
     return app
 
