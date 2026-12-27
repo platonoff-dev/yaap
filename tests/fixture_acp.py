@@ -41,13 +41,28 @@ def mcp(name, /, **args):
 
 
 assert "YAAP_TOKEN" not in os.environ and "YAAP_CI_TOKEN" not in os.environ
+authenticated = False
 for line in sys.stdin:
     packet = json.loads(line)
     method = packet["method"]
     params = packet["params"]
     if method == "initialize":
-        send(id=packet["id"], result={"protocolVersion": 1, "agentCapabilities": {}})
+        send(
+            id=packet["id"],
+            result={
+                "protocolVersion": 1,
+                "agentCapabilities": {},
+                "authMethods": [{"id": "api-key"}],
+            },
+        )
+    elif method == "authenticate":
+        assert params == {"methodId": "api-key"}
+        authenticated = True
+        print(os.environ["FAKE_PROVIDER_KEY"], file=sys.stderr, flush=True)
+        send(id=packet["id"], result={})
     elif method == "session/new":
+        if "FAKE_PROVIDER_KEY" in os.environ:
+            assert authenticated
         assert params["cwd"] == os.getcwd()
         (spec,) = params["mcpServers"]
         send(id=packet["id"], result={"sessionId": "fixture"})

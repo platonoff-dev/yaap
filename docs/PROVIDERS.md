@@ -29,7 +29,15 @@ The direct spike and actual hub each sent one short text-only prompt per authent
 
 ## Keys and arbitrary commands
 
-Copy [the key examples](../deploy/providers.keys.json) to a private config and keep only entries whose environment variables are available. Supply values through your process manager. Use `--providers path/to/config.json`. These entries pass only named variables to a clean, workspace-local HOME. New CLI versions can require a one-time auth selection. Key mode has not been verified against a paid backend. For a gateway add only the provider-supported base URL variable and a short-lived scoped key. There is no transparent interception of CLI traffic. Arbitrary ACP v1 servers use the same profile format.
+Copy [the key examples](../deploy/providers.keys.json) to a private config and keep only entries whose environment variables are available. Supply values through your process manager. Use `--providers path/to/config.json`. These entries pass only named variables to a clean, workspace-local HOME. The Codex key profile selects ACP's api-key method after initialization. Only the method ID goes over ACP. Leave auth_method out for automatic CLI login. In a network-disabled worker image, Codex returned -32000 before explicit authentication. With the configured method Codex opened a session, as did Claude, Gemini and OpenCode using dummy environment values. This checks protocol sequencing only. No API-key inference or gateway billing was tested. Native providers may write credentials to their own work directory. Treat it as sensitive and never share a Pod between untrusted identities.
+
+To reproduce the offline probe with the worker image built locally, run
+
+```sh
+docker run --rm -i --network none yaap-worker:dev python3 - <spikes/key_handshake.py
+```
+
+For a gateway add only the provider-supported base URL variable and a short-lived scoped key. There is no transparent interception of CLI traffic. Arbitrary ACP v1 servers use the same profile format.
 
 ```json
 {"custom":{"argv":["/opt/bin/agent","--acp"],"auth":"local","model":"configured-by-agent"}}

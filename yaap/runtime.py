@@ -294,6 +294,10 @@ class ACP:
                     )
                     if init["protocolVersion"] != 1:
                         raise ValueError("requires ACP v1")
+                    if method := cfg.get("auth_method"):
+                        if method not in {item["id"] for item in init.get("authMethods", [])}:
+                            raise RuntimeError("ACP auth method unavailable")
+                        await rpc(4, "authenticate", methodId=method)
                     mcp = {
                         "name": "yaap",
                         "command": sys.executable,

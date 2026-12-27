@@ -157,3 +157,27 @@ def test_single_use_operator_permissions(tmp_path):
             with pytest.raises(HTTPError, match="400"):
                 c.call("decide", body)
             assert not c.call("permissions")
+
+
+def test_authenticate_uses_env_without_logging_key(tmp_path, monkeypatch):
+    import secrets
+
+    key = secrets.token_urlsafe(32)
+    monkeypatch.setenv("FAKE_PROVIDER_KEY", key)
+    opts = options(tmp_path)
+    path = Path(opts[1])
+    cfg = json.loads(path.read_text())
+    cfg["fake"].update(auth="key", auth_method="api-key", env=["FAKE_PROVIDER_KEY"])
+    path.write_text(json.dumps(cfg))
+    with running(tmp_path, *opts) as (c, _):
+        run = c.call("runs", {"provider": "fake", "prompt": "test auth"})["run"]
+        until(c, run, "final")
+        assert [e["data"]["method"] for e in c.call("events", kind="acp_response")] == [
+            "initialize",
+            "authenticate",
+            "session/new",
+            "session/prompt",
+        ]
+        assert key not in json.dumps(c.call("events"))
+        for file in tmp_path.glob("hub.db*"):
+            assert key.encode() not in file.read_bytes()

@@ -242,7 +242,11 @@ class Hub:
                     )
                 payload = {
                     **job,
-                    "runtime": {"argv": cfg.get("argv"), "ci_enabled": self.ci_enabled},
+                    "runtime": {
+                        "argv": cfg.get("argv"),
+                        "ci_enabled": self.ci_enabled,
+                        "auth_method": cfg.get("auth_method"),
+                    },
                 }
                 proc.stdin.write(encode(payload).encode() + b"\n")
                 await proc.stdin.drain()
