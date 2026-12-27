@@ -50,22 +50,11 @@ with tempfile.TemporaryDirectory() as folder:
     with db:
         db.executemany("INSERT INTO events VALUES(?,?,?)", rows)
     lap("sqlite insert with FTS")
-    assert (
-        len(db.execute("SELECT * FROM events WHERE run=9 ORDER BY seq").fetchall())
-        == 100
-    )
+    assert len(db.execute("SELECT * FROM events WHERE run=9 ORDER BY seq").fetchall()) == 100
     lap("trace")
-    assert (
-        len(
-            db.execute("SELECT rowid FROM search WHERE search MATCH 'flaky'").fetchall()
-        )
-        == 51
-    )
+    assert len(db.execute("SELECT rowid FROM search WHERE search MATCH 'flaky'").fetchall()) == 51
     lap("FTS")
-    assert (
-        len(db.execute("SELECT seq FROM events WHERE data LIKE '%flaky%'").fetchall())
-        == 51
-    )
+    assert len(db.execute("SELECT seq FROM events WHERE data LIKE '%flaky%'").fetchall()) == 51
     lap("scan")
     db.close()
     lines = root / "lake.jsonl"
@@ -75,9 +64,7 @@ with tempfile.TemporaryDirectory() as folder:
     lap("JSONL write")
     con = duckdb.connect()
     con.execute(f"CREATE VIEW lake AS SELECT * FROM read_json_auto('{lines}')")
-    assert con.execute(
-        "SELECT count(*) FROM lake WHERE data.status='flaky'"
-    ).fetchone() == (51,)
+    assert con.execute("SELECT count(*) FROM lake WHERE data.status='flaky'").fetchone() == (51,)
     lap("DuckDB JSONL incl schema")
     con.execute(f"COPY lake TO '{root}/lake.parquet' (FORMAT PARQUET)")
     lap("Parquet conversion")

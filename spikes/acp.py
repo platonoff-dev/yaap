@@ -55,9 +55,7 @@ def probe(cmd, prompt, login):
                 msg = json.loads(line)
                 if "method" in msg:
                     updates[
-                        msg.get("params", {})
-                        .get("update", {})
-                        .get("sessionUpdate", msg["method"])
+                        msg.get("params", {}).get("update", {}).get("sessionUpdate", msg["method"])
                     ] += 1
                     if "id" in msg:
                         send(

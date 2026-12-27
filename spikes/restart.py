@@ -46,9 +46,7 @@ async def exercise(kind, addr):
                 == 1
             )
             assert (
-                db.execute(
-                    "UPDATE waits SET answer='no' WHERE key='Q' AND answer IS NULL"
-                ).rowcount
+                db.execute("UPDATE waits SET answer='no' WHERE key='Q' AND answer IS NULL").rowcount
                 == 0
             )
             assert db.execute("SELECT answer FROM waits").fetchone() == ("yes",)
