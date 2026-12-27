@@ -63,9 +63,18 @@ class Store:
         if q:
             sql += " AND seq IN (SELECT rowid FROM search WHERE search MATCH ?)"
             args.append('"' + q.replace('"', '""') + '"')
-        rows = self.rows(sql + " ORDER BY seq LIMIT ?", *args, min(max(int(limit), 1), 1000))
-        for row in rows:
+        # A count-only page can overflow the worker pipe on large stdout records.
+        # Let one larger event through alone so the sequence cursor always advances.
+        args.append(min(max(int(limit), 1), 1000))
+        rows: list[Record] = []
+        budget = 2 * 1024**2
+        for record in self.db.execute(sql + " ORDER BY seq LIMIT ?", args):
+            budget -= len(record["data"].encode()) + 256
+            if budget < 0 and rows:
+                break
+            row = dict(record)
             row["data"] = json.loads(row["data"])
+            rows.append(row)
         return rows
 
     def runs(self, failed=False):

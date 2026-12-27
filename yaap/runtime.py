@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from yaap import swarm
-from yaap.analysis import retrospective
+from yaap.analysis import Retrospective
 from yaap.bridge import TOOLS
 
 
@@ -143,14 +143,14 @@ class Mock:
             await hub.tool([sys.executable, "-c", "import sys; sys.exit('fixture failure')"])
             raise AssertionError
         elif role == "analyst":
-            events = []
+            report = Retrospective(msg["target_run"])
             after = 0
             while batch := await hub.call(
                 "get_run_trace", run=msg["target_run"], after=after, through=msg["through"]
             ):
-                events.extend(batch)
+                report.consume(batch)
                 after = batch[-1]["seq"]
-            summary = retrospective(msg["target_run"], events)
+            summary = report.summarize()
             seq = await hub.emit("analysis", **summary)
             result = f"Retrospective at event {seq}, {len(summary['findings'])} findings"
             if job["parent"]:

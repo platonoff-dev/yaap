@@ -99,3 +99,20 @@ def test_cleanup_failure_is_retryable_and_does_not_block_start(tmp_path):
         await hub.close()
 
     asyncio.run(exercise())
+
+
+def test_byte_bounded_trace_pages_preserve_large_events(tmp_path):
+    store = Store(tmp_path / "db", Redactor())
+    with store.db:
+        root = store.create("a", "mock", "echo", "test")
+        agent = store.agent(root["agent"])
+        for n in [1200000, 1200000, 2300000, 5]:
+            store.event(agent, "text", {"text": "x" * n})
+    after = 0
+    lengths = []
+    while rows := store.query(kind="text", after=after):
+        assert len(rows) == 1
+        lengths.append(len(rows[0]["data"]["text"]))
+        after = rows[0]["seq"]
+    assert lengths == [1200000, 1200000, 2300000, 5]
+    store.db.close()

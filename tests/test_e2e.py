@@ -139,13 +139,15 @@ def test_release_handoff(tmp_path):
 
 
 def test_detect_retries():
-    from yaap.analysis import retrospective
+    from yaap.analysis import Retrospective
 
     events = [
         {"kind": "tool_result", "data": {"argv": ["test"], "code": 1}, "seq": i, "agent": "qa"}
         for i in (12, 17)
     ]
-    (finding,) = retrospective("r", events)["findings"]
+    report = Retrospective("r")
+    report.consume(events)
+    (finding,) = report.summarize()["findings"]
     assert finding["finding"] == "Repeated command failure" and finding["evidence"] == [12, 17]
 
 

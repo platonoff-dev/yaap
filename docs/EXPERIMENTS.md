@@ -49,3 +49,14 @@ Use SQLite with a sequence key, run, agent, turn, timestamp, kind and JSON paylo
 `spikes/cluster.sh` ran against local k3s v1.37.4+k3s1 with Agent Sandbox v1beta1 CRDs. In a throwaway namespace, cached Alpine direct Pod ready took 432 ms, pool ready 457 ms and warm claim 276 ms. The pool started a replacement immediately. Deleted the claim, pool and namespace. For v0 choose direct Pods with a scoped exec channel and separate git worktrees. A warm pool can reduce latency but holds idle capacity and adds ownership transitions. Use disposable volumes, disable service account mounts and keep cluster credentials in the hub. Neither Kata nor gVisor was installed here. Request a named RuntimeClass and fail if unavailable. Avoid a raw shared subscription Secret in a multi-agent Pod. Prefer a dedicated identity or scoped gateway.
 
 `spikes/languages.sh` timed startup and reading 10k JSON lines. Compiled Go 1.27 took 20 ms / 8,224 KiB, Node 24 took 50 ms / 67,044 KiB and Python 3.12 took 30 ms / 11,556 KiB. Node buffered all rows. This is a rough cost check. Choose Python 3.12 for the hub, CLI and runtime for built-in SQLite, asyncio subprocesses, easy offline analysis and a small standard-library worker. Go remains attractive for a static worker. Keep workspace provisioning and runtime protocols replaceable.
+
+## Follow-up on ingest and query size
+
+The real adapter and hub revealed a failure the synthetic lake benchmark missed. With 2,000 text frames and 36 tool updates of 512 KiB each, a 19.66 MB NDJSON export succeeded while the scripted analyst failed. A page of 200 rows exceeded the worker's 16 MiB line reader. Trace queries now use a roughly 2 MiB byte budget in addition to the count limit. A single larger event advances the cursor alone. The analyst retains evidence and summaries across pages. Its output and individual event frames must still fit the transport.
+
+```sh
+uv run python -m spikes.volume --frames 2000 --bytes 524288
+uv run python -m spikes.volume --frames 10000 --bytes 1048576
+```
+
+Both passed end to end after the fix. The larger case exported 41,618,418 bytes. Worker start through final took 4.471 s, a search returning a whole 1 MiB match took 6.25 ms, and the hub reported a 53,812 KiB high-water RSS. These are local synthetic outputs with very repetitive text and no model latency. They do not predict multi-tenant throughput.
