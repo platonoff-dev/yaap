@@ -15,6 +15,7 @@ PROGRAMS = {
     "worker",
     "reviewer",
     "approval",
+    "ci",
     "failure",
     "analyst",
     "release",
@@ -25,11 +26,20 @@ PROGRAMS = {
 
 
 class Hub:
-    def __init__(self, store: Store, driver: WorkspaceDriver, providers: dict, timeout=300):
+    def __init__(
+        self,
+        store: Store,
+        driver: WorkspaceDriver,
+        providers: dict,
+        timeout=300,
+        *,
+        ci_enabled=False,
+    ):
         self.store = store
         self.driver = driver
         self.providers = providers
         self.timeout = timeout
+        self.ci_enabled = ci_enabled
         self.changed = asyncio.Event()
         self.active: dict[str, asyncio.Task] = {}
         self.closing = False
@@ -61,6 +71,8 @@ class Hub:
         target_run=None,
         patch_seq=None,
     ):
+        if program == "ci" and not self.ci_enabled:
+            raise ValueError("CI callback is disabled")
         if provider not in self.providers or program not in PROGRAMS:
             raise ValueError("unknown provider or program")
         if not all(isinstance(s, str) and s.strip() for s in (name, prompt)):
@@ -109,6 +121,8 @@ class Hub:
                 "ask_human",
                 "prompt",
                 "human_reply",
+                "wait_ci",
+                "ci_reply",
                 "final",
                 "error",
                 "result",
@@ -119,7 +133,7 @@ class Hub:
             return store.event(a, args["kind"], args["data"], turn)
         if method == "finish":
             outcome = args.pop("outcome")
-            if outcome not in ("final", "yield", "ask_human", "error"):
+            if outcome not in ("final", "yield", "ask_human", "wait_ci", "error"):
                 raise ValueError("invalid outcome")
             store.finish(a, outcome, args)
             return None
@@ -182,7 +196,10 @@ class Hub:
                         {"startup_ms": round((time.monotonic() - start) * 1000)},
                         job["turn"],
                     )
-                payload = {**job, "runtime": {"argv": cfg.get("argv")}}
+                payload = {
+                    **job,
+                    "runtime": {"argv": cfg.get("argv"), "ci_enabled": self.ci_enabled},
+                }
                 proc.stdin.write(encode(payload).encode() + b"\n")
                 await proc.stdin.drain()
                 while line := await proc.stdout.readline():

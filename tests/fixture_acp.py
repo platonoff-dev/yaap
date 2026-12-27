@@ -40,7 +40,7 @@ def mcp(name, /, **args):
         return json.loads(result["content"][0]["text"])["result"]
 
 
-assert "YAAP_TOKEN" not in os.environ
+assert "YAAP_TOKEN" not in os.environ and "YAAP_CI_TOKEN" not in os.environ
 for line in sys.stdin:
     packet = json.loads(line)
     method = packet["method"]
@@ -77,10 +77,12 @@ for line in sys.stdin:
         assert mcp("list_runs")
         if text == "ask":
             mcp("ask_human", text="Ship?")
+        elif text == "ci":
+            mcp("wait_ci", text="Build?")
         elif text == "spawn":
             mcp("spawn", name="helper", prompt="do work", provider="mock", placement="same_pod")
         elif "New message:" in text:
-            assert "Ship?" in text and "yes" in text
+            assert ("Ship?" in text and "yes" in text) or ("Build?" in text and "passed" in text)
         if text == "split":
             for part in ("first sk-pro", "j-abcde", "canaryxyz last"):
                 update("agent_message_chunk", content={"type": "text", "text": part})

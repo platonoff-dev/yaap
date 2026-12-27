@@ -91,3 +91,18 @@ def test_split_redaction_at_ingest(tmp_path):
         assert c.call("events", run=run, kind="diff")[0]["data"]["change"]["newText"] == "bar"
         for path in tmp_path.glob("hub.db*"):
             assert b"canaryxyz" not in path.read_bytes()
+
+
+def test_mcp_ci_callback(tmp_path, monkeypatch):
+    import secrets
+    from copy import copy
+
+    token = secrets.token_urlsafe(32)
+    monkeypatch.setenv("YAAP_CI_TOKEN", token)
+    with running(tmp_path, *options(tmp_path)) as (c, _):
+        run = c.call("runs", {"prompt": "ci", "provider": "fake"})["run"]
+        w = until(c, run, "wait_ci")
+        ci = copy(c)
+        ci.token = token
+        ci.call("signal", {"wait": w["data"]["wait"], "status": "passed"})
+        assert until(c, run, "final")["data"]["text"] == "OK"

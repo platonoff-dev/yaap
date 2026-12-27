@@ -17,13 +17,14 @@ from .store import Store, encode
 from .workspace import Kubernetes, Local, bundle
 
 
-def application(hub: Hub, token: str):
+def application(hub: Hub, token: str, ci_token: str = ""):
     store = hub.store
 
     @web.middleware
     async def authenticate(request, handler):
         actual = request.headers.get("Authorization", "").encode()
-        if not hmac.compare_digest(actual, ("Bearer " + token).encode()):
+        expected = ci_token if request.path == "/signal" else token
+        if not expected or not hmac.compare_digest(actual, ("Bearer " + expected).encode()):
             raise web.HTTPUnauthorized()
         try:
             return await handler(request)
@@ -70,6 +71,14 @@ def application(hub: Hub, token: str):
                     if "parent" in body:
                         raise ValueError("only agents can spawn children")
                     result = hub.spawn(**body)
+                elif request.path == "/signal":
+                    if set(body) != {"wait", "status"} or body["status"] not in (
+                        "passed",
+                        "failed",
+                        "cancelled",
+                    ):
+                        raise ValueError("expected wait and CI status")
+                    store.answer(body["wait"], body["status"], ci=True)
                 elif request.path == "/reply":
                     store.answer(body["wait"], body["text"])
                 elif request.path == "/chat":
@@ -85,7 +94,7 @@ def application(hub: Hub, token: str):
 
     for path in ("runs", "agents", "events", "stream"):
         app.router.add_get("/" + path, get)
-    for path in ("runs", "chat", "reply", "retire", "resume"):
+    for path in ("runs", "chat", "reply", "retire", "resume", "signal"):
         app.router.add_post("/" + path, post)
     return app
 
@@ -104,11 +113,16 @@ async def serve(args):
         raise ValueError("operator token too short")
     providers = json.loads(Path(args.providers).read_text()) if args.providers else {}
     providers["mock"] = {"auth": "none", "model": "scripted"}
-    redactions = [token]
+    ci_token = os.environ.get("YAAP_CI_TOKEN", "")
+    if ci_token and (len(ci_token) < 24 or ci_token == token):
+        raise ValueError("use a separate CI token of at least 24 characters")
+    redactions = [token, ci_token]
     for name, cfg in providers.items():
         if name != "mock" and (not isinstance(cfg.get("argv"), list) or not cfg["argv"]):
             raise ValueError("provider needs argv")
         cfg.setdefault("auth", "cli")
+        if set(cfg.get("env", [])) & {"YAAP_TOKEN", "YAAP_CI_TOKEN", "KUBECONFIG"}:
+            raise ValueError("control plane credentials cannot be forwarded")
         redactions.extend(
             os.environ[key] for key in cfg.get("env", []) if key not in ("HOME", "PATH")
         )
@@ -128,8 +142,10 @@ async def serve(args):
         if args.driver == "k3s"
         else Local(state, payload)
     )
-    hub = Hub(store, driver, providers, args.timeout)
-    runner = web.AppRunner(application(hub, token), shutdown_timeout=1, handler_cancellation=True)
+    hub = Hub(store, driver, providers, args.timeout, ci_enabled=bool(ci_token))
+    runner = web.AppRunner(
+        application(hub, token, ci_token), shutdown_timeout=1, handler_cancellation=True
+    )
     await hub.start()
     await runner.setup()
     site = web.TCPSite(runner, args.host, args.port)

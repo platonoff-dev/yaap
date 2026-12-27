@@ -211,3 +211,54 @@ def test_offline_timeline(tmp_path):
         assert attack not in html and "__EVENTS__" not in html and c.token not in html
         assert output.stat().st_mode & 0o077 == 0
         assert r"\u003c/script>" in html
+
+
+def test_ci_token_scoping_and_race(tmp_path, monkeypatch):
+    import secrets
+    from copy import copy
+
+    key = secrets.token_urlsafe(32)
+    monkeypatch.setenv("YAAP_CI_TOKEN", key)
+    with running(tmp_path) as (c, p):
+        r = c.call("runs", {"program": "ci", "prompt": "Verify build"})
+        w = until(c, r["run"], "wait_ci")["data"]["wait"]
+        h = c.call("runs", {"program": "approval", "prompt": "human"})
+        human = until(c, h["run"], "ask_human")["data"]["wait"]
+        p.kill()
+        p.wait()
+    with running(tmp_path) as (c, _):
+        ci = copy(c)
+        ci.token = key
+        with pytest.raises(HTTPError, match="401"):
+            ci.call("agents")
+        with pytest.raises(HTTPError, match="401"):
+            ci.call("reply", {"wait": human, "text": "yes"})
+        with pytest.raises(HTTPError, match="400"):
+            ci.call("signal", {"wait": human, "status": "passed"})
+        with pytest.raises(HTTPError, match="400"):
+            c.call("reply", {"wait": w, "text": "fake CI"})
+        with pytest.raises(HTTPError, match="400"):
+            ci.call("signal", {"wait": w, "status": "other"})
+
+        def send(_):
+            try:
+                ci.call("signal", {"wait": w, "status": "passed"})
+                return True
+            except HTTPError as exc:
+                assert exc.code == 400
+                return False
+
+        with ThreadPoolExecutor(8) as pool:
+            assert sum(pool.map(send, range(16))) == 1
+        assert until(c, r["run"], "final")["data"]["text"] == "CI result: passed"
+        assert len(c.call("events", kind="ci_reply")) == 1
+        assert key not in json.dumps(c.call("events"))
+
+
+def test_ci_disabled_by_default(tmp_path, monkeypatch):
+    monkeypatch.delenv("YAAP_CI_TOKEN", raising=False)
+    with running(tmp_path) as (c, _):
+        with pytest.raises(HTTPError, match="400"):
+            c.call("runs", {"program": "ci", "prompt": "Verify build"})
+        with pytest.raises(HTTPError, match="401"):
+            c.call("signal", {"wait": "x", "status": "failed"})

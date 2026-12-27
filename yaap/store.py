@@ -156,14 +156,15 @@ class Store:
         self.event(source or a, kind, msg, turn)
         self.enqueue(a, {**msg, "kind": kind})
 
-    def answer(self, wait, text):
-        found = self.rows("SELECT * FROM agents WHERE wait_id=? AND state='waiting'", wait)
+    def answer(self, wait, text, *, ci=False):
+        source, state = ("ci", "waiting_ci") if ci else ("human", "waiting")
+        found = self.rows("SELECT * FROM agents WHERE wait_id=? AND state=?", wait, state)
         if not found:
             raise ValueError("unknown or already answered wait")
         a = found[0]
         self.db.execute("UPDATE agents SET state='idle',wait_id=NULL WHERE id=?", (a["id"],))
-        msg = {"source": "human", "text": text, "wait": wait, "kind": "reply"}
-        self.event(a, "human_reply", msg)
+        msg = {"source": source, "text": text, "wait": wait, "kind": "reply"}
+        self.event(a, source + "_reply", msg)
         self.enqueue(a, msg)
 
     def ready(self):
@@ -193,8 +194,10 @@ class Store:
         job = self.rows("SELECT started FROM inbox WHERE agent=? AND id=?", a["id"], a["turn"])
         if not job:
             return
-        wait = ident("w") if outcome == "ask_human" else None
-        state = {"ask_human": "waiting", "error": "interrupted"}.get(outcome, "idle")
+        wait = ident("w") if outcome in ("ask_human", "wait_ci") else None
+        state = {"ask_human": "waiting", "wait_ci": "waiting_ci", "error": "interrupted"}.get(
+            outcome, "idle"
+        )
         cp = data.get("checkpoint", a["checkpoint"])
         self.db.execute("DELETE FROM inbox WHERE id=?", (a["turn"],))
         self.db.execute(

@@ -88,6 +88,23 @@ GET /runs, /agents, /events and /stream accept the operator bearer token. Use ru
 
 Events include sequence, time, run, agent, pod, turn, kind and JSON data. Full sanitized ACP packets retain vendor extensions. A trace read records event references to avoid recursively copying history. Reasoning, system context, diffs, costs and usage are available only to the extent the provider emits them. No private chain of thought or proprietary session files are extracted. Raw tool streams can contain sensitive material. Redaction is best effort, including common credential fields, known configured key values and adjacent text fragments. It cannot catch arbitrary encodings, every chunk boundary or files written directly by tools. Text chunks can wait in memory until a line or protocol boundary. Abrupt failure can lose uncommitted buffers. Keep the database, backups and exports private.
 
+## Optional CI callback
+
+Set a dedicated random `YAAP_CI_TOKEN` (at least 24 characters, different from the operator token) in the hub and the trusted CI service. This enables the wait_ci MCP tool and the `ci` demo program. Start `uv run yaap run --program ci 'Check the build'` and pass the resulting wait_id from `yaap agents` to the job. The CI service can send one status to the hub over a protected channel. With WAIT_ID and YAAP_CI_TOKEN in its environment, a local test sender can run
+
+```sh
+python3 - <<'PY'
+import json, os, urllib.request
+payload = {"wait": os.environ["WAIT_ID"], "status": "passed"}
+request = urllib.request.Request("http://127.0.0.1:8040/signal", json.dumps(payload).encode(),
+    {"Authorization": "Bearer " + os.environ["YAAP_CI_TOKEN"], "Content-Type": "application/json"})
+with urllib.request.urlopen(request, timeout=10) as response:
+    print(response.status)
+PY
+```
+
+The endpoint accepts passed, failed or cancelled. It rejects duplicate replies, extra fields and human wait IDs. The shared CI credential can answer any known CI wait on this hub. Keep it out of untrusted build steps. Automatic CI job submission and provider-specific webhook verification are outside this prototype.
+
 ## Verification and scope
 
 ```sh

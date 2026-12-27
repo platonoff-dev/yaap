@@ -126,6 +126,10 @@ class Mock:
             await hub.emit("verified", patch_seq=seq, tree=tree)
             result = "QA passed for tree " + tree
             await hub.call("report", text=result)
+        elif role == "ci":
+            if not cp:
+                return {"outcome": "wait_ci", "question": text, "checkpoint": {"requested": True}}
+            result = "CI result: " + text
         elif role == "approval":
             if not cp:
                 await hub.emit("step", name="prepare")
@@ -161,17 +165,25 @@ class ACP:
     async def run(self, job, hub):
         cfg = job["runtime"]
         question = None
+        wait_kind = None
         chunks = []
 
         async def bridge(reader, writer):
-            nonlocal question
+            nonlocal question, wait_kind
             try:
                 req = json.loads(await reader.readline())
                 name = req["name"]
                 args = req.get("arguments", {})
                 if name not in TOOLS or not set(args) <= TOOLS[name][1].keys():
                     raise ValueError("unsupported tool or argument")
-                if name == "ask_human":
+                if name in ("ask_human", "wait_ci"):
+                    if wait_kind:
+                        raise ValueError("one wait per turn")
+                    if name == "wait_ci" and not cfg["ci_enabled"]:
+                        raise ValueError("CI callback disabled")
+                    if not isinstance(args.get("text"), str) or not args["text"].strip():
+                        raise ValueError("missing wait description")
+                    wait_kind = name
                     question = args["text"]
                     result = "Question recorded. End the turn now."
                 else:
@@ -263,7 +275,12 @@ class ACP:
                     mcp = {
                         "name": "yaap",
                         "command": sys.executable,
-                        "args": [os.path.abspath(sys.argv[0]), "mcp", socket],
+                        "args": [
+                            os.path.abspath(sys.argv[0]),
+                            "mcp",
+                            socket,
+                            "ci" if cfg["ci_enabled"] else "basic",
+                        ],
                         "env": [],
                     }
                     session = await rpc(2, "session/new", cwd=os.getcwd(), mcpServers=[mcp])
@@ -296,5 +313,5 @@ class ACP:
         text = "".join(chunks)
         cp = {"request": job["input"]["text"], "response": text, "question": question}
         if question:
-            return {"outcome": "ask_human", "question": question, "checkpoint": cp}
+            return {"outcome": wait_kind, "question": question, "checkpoint": cp}
         return {"outcome": "final", "text": text, "checkpoint": cp}

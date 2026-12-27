@@ -12,6 +12,7 @@ TOOLS = {
     ),
     "send": ("Wake a teammate with a message", {"target": "string", "text": "string"}),
     "report": ("Report a result to the parent", {"text": "string"}),
+    "wait_ci": ("Request a CI status callback and end this turn.", {"text": "string"}),
     "ask_human": (
         "Save a question and end this turn. The reply starts another turn.",
         {"text": "string"},
@@ -52,6 +53,7 @@ def serve(address):
                         },
                     }
                     for name, (desc, fields) in TOOLS.items()
+                    if name != "wait_ci" or sys.argv[-1] == "ci"
                 ]
             }
         elif method == "tools/call":
