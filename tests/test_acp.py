@@ -106,3 +106,31 @@ def test_mcp_ci_callback(tmp_path, monkeypatch):
         ci.token = token
         ci.call("signal", {"wait": w["data"]["wait"], "status": "passed"})
         assert until(c, run, "final")["data"]["text"] == "OK"
+
+
+def test_mcp_wait_is_durable_before_provider_exits(tmp_path):
+    opts = options(tmp_path)
+    with running(tmp_path, *opts) as (c, p):
+        r = c.call("runs", {"prompt": "ask-hang", "provider": "fake"})
+        w = until(c, r["run"], "ask_human", timeout=5)
+        p.kill()
+        p.wait()
+    with running(tmp_path, *opts) as (c, _):
+        c.call("reply", {"wait": w["data"]["wait"], "text": "yes"})
+        until(c, r["run"], "final", timeout=5)
+        assert len(c.call("events", kind="ask_human")) == 1
+        assert not c.call("events", kind="error")
+        c.call("retire", {"run": r["run"]})
+        assert not list((tmp_path / "pods").iterdir())
+
+
+def test_stalled_provider_releases_mailbox_on_early_reply(tmp_path):
+    with running(tmp_path, *options(tmp_path)) as (c, _):
+        r = c.call("runs", {"prompt": "ask-hang", "provider": "fake"})
+        w = until(c, r["run"], "ask_human", timeout=5)
+        c.call("reply", {"wait": w["data"]["wait"], "text": "yes"})
+        until(c, r["run"], "final", timeout=7)
+        assert len(c.call("events", kind="human_reply")) == 1
+        assert not c.call("events", kind="error")
+        c.call("retire", {"run": r["run"]})
+        assert not list((tmp_path / "pods").iterdir())

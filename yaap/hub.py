@@ -131,8 +131,12 @@ class Hub:
             }:
                 raise ValueError("reserved event")
             return store.event(a, args["kind"], args["data"], turn)
-        if method == "finish":
+        if method in ("finish", "suspend"):
             outcome = args.pop("outcome")
+            if method == "suspend" and outcome not in ("ask_human", "wait_ci"):
+                raise ValueError("invalid suspension")
+            if outcome == "wait_ci" and not self.ci_enabled:
+                raise ValueError("CI callback is disabled")
             if outcome not in ("final", "yield", "ask_human", "wait_ci", "error"):
                 raise ValueError("invalid outcome")
             store.finish(a, outcome, args)
@@ -182,7 +186,8 @@ class Hub:
                     key, {"provider": a["provider"], "model": cfg.get("model"), "auth": cfg["auth"]}
                 )
             self.notify()
-            async with asyncio.timeout(self.timeout):
+            suspended = False
+            async with asyncio.timeout(self.timeout) as deadline:
                 start = time.monotonic()
                 if job["provider"] not in self.providers:
                     raise ValueError("provider profile no longer available")
@@ -208,6 +213,8 @@ class Hub:
                     reply: dict
                     try:
                         with store.db:
+                            if suspended and method not in ("event", "finish"):
+                                raise ValueError("turn already suspended")
                             args = msg["args"]
                             if (
                                 method == "event"
@@ -232,6 +239,10 @@ class Hub:
                         reply = {"error": str(exc)}
                         with store.db:
                             store.event(job, "rpc_error", {"method": method, **reply}, job["turn"])
+                    if method == "suspend" and "error" not in reply:
+                        # Let the CLI flush final usage. A stalled provider must not hold the mailbox.
+                        suspended = True
+                        deadline.reschedule(asyncio.get_running_loop().time() + 2)
                     if method != "event":
                         self.dispatch()
                     else:

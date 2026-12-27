@@ -166,7 +166,7 @@ class ACP:
         cfg = job["runtime"]
         question = None
         wait_kind = None
-        chunks = []
+        chunks: list[str] = []
 
         async def bridge(reader, writer):
             nonlocal question, wait_kind
@@ -183,6 +183,16 @@ class ACP:
                         raise ValueError("CI callback disabled")
                     if not isinstance(args.get("text"), str) or not args["text"].strip():
                         raise ValueError("missing wait description")
+                    await hub.call(
+                        "suspend",
+                        outcome=name,
+                        question=args["text"],
+                        checkpoint={
+                            "request": job["input"]["text"],
+                            "response": "".join(chunks),
+                            "question": args["text"],
+                        },
+                    )
                     wait_kind = name
                     question = args["text"]
                     result = "Question recorded. End the turn now."
@@ -195,8 +205,9 @@ class ACP:
             await writer.drain()
             writer.close()
 
-        with tempfile.TemporaryDirectory() as tmp:
-            socket = tmp + "/mcp"
+        # Scope crash remnants to the Pod. The proc path fits Linux's Unix socket length limit.
+        with tempfile.TemporaryDirectory(dir=Path.cwd().parent, prefix=".ipc-") as tmp:
+            socket = f"/proc/{os.getpid()}/cwd/../{Path(tmp).name}/mcp"
             server = await asyncio.start_unix_server(bridge, socket)
             async with server:
                 proc = await asyncio.create_subprocess_exec(

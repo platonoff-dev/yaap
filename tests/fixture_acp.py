@@ -75,8 +75,10 @@ for line in sys.stdin:
         assert json.loads(sys.stdin.readline())["result"]["outcome"]["outcome"] == "cancelled"
         assert mcp("team")
         assert mcp("list_runs")
-        if text == "ask":
+        if text in ("ask", "ask-hang"):
             mcp("ask_human", text="Ship?")
+            if text == "ask-hang":
+                time.sleep(120)
         elif text == "ci":
             mcp("wait_ci", text="Build?")
         elif text == "spawn":
