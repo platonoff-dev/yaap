@@ -13,7 +13,7 @@ ensure_kubeconfig
 install_agent_sandbox() {
   local tmpdir manifest
   tmpdir="$(mktemp -d)"
-  trap 'rm -rf "${tmpdir}"' RETURN
+  register_tmpdir "${tmpdir}"
   manifest="${tmpdir}/sandbox-with-extensions.yaml"
 
   log "Downloading agent-sandbox ${AGENT_SANDBOX_VERSION} (core + extensions)..."

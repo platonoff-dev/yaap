@@ -41,12 +41,12 @@ main() {
   log "Writing marker file inside Sandbox pod '${pod_name}' and checking DNS..."
   kubectl -n "${SMOKE_NS}" exec "${pod_name}" -c workspace -- sh -c 'echo "yaap-persisted-ok" > /work/marker.txt && nslookup kubernetes.default.svc.cluster.local >/dev/null'
 
-  log "Pausing Sandbox (replicas=0) while preserving PVC..."
-  kubectl -n "${SMOKE_NS}" patch sandbox "${SMOKE_NAME}" --type=merge -p '{"spec":{"replicas":0}}'
+  log "Pausing Sandbox (operatingMode=Suspended) while preserving PVC..."
+  kubectl -n "${SMOKE_NS}" patch sandbox "${SMOKE_NAME}" --type=merge -p '{"spec":{"operatingMode":"Suspended"}}'
   kubectl -n "${SMOKE_NS}" wait --for=delete "pod/${pod_name}" --timeout=120s
 
-  log "Resuming Sandbox (replicas=1) and verifying /work persistence..."
-  kubectl -n "${SMOKE_NS}" patch sandbox "${SMOKE_NAME}" --type=merge -p '{"spec":{"replicas":1}}'
+  log "Resuming Sandbox (operatingMode=Running) and verifying /work persistence..."
+  kubectl -n "${SMOKE_NS}" patch sandbox "${SMOKE_NAME}" --type=merge -p '{"spec":{"operatingMode":"Running"}}'
   kubectl -n "${SMOKE_NS}" wait --for=condition=Ready "sandbox/${SMOKE_NAME}" --timeout=180s
 
   local marker

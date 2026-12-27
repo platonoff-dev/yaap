@@ -48,3 +48,17 @@ ensure_kubeconfig() {
     export KUBECONFIG="${HOME}/.kube/config"
   fi
 }
+
+_YAAP_TMPDIRS=()
+
+_cleanup_tmpdirs() {
+  local dir
+  for dir in "${_YAAP_TMPDIRS[@]+"${_YAAP_TMPDIRS[@]}"}"; do
+    [[ -n "${dir}" ]] && rm -rf "${dir}"
+  done
+}
+
+register_tmpdir() {
+  _YAAP_TMPDIRS+=("$1")
+  trap _cleanup_tmpdirs EXIT
+}

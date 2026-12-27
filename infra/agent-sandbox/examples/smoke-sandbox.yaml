@@ -3,7 +3,7 @@ kind: Sandbox
 metadata:
   name: smoke-workspace
 spec:
-  replicas: 1
+  operatingMode: Running
   podTemplate:
     metadata:
       labels:

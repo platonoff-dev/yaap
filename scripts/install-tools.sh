@@ -31,7 +31,7 @@ install_generic_linux_tools() {
 
   local tmpdir
   tmpdir="$(mktemp -d)"
-  trap 'rm -rf "${tmpdir}"' RETURN
+  register_tmpdir "${tmpdir}"
 
   if ! command -v kubectl >/dev/null 2>&1; then
     log "Installing kubectl ${KUBECTL_FALLBACK_VERSION} (${arch})..."

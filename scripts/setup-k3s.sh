@@ -10,7 +10,7 @@ require_cmd systemctl
 configure_kernel() {
   local tmpdir
   tmpdir="$(mktemp -d)"
-  trap 'rm -rf "${tmpdir}"' RETURN
+  register_tmpdir "${tmpdir}"
 
   cat > "${tmpdir}/yaap-k3s.conf" <<'EOF'
 overlay
@@ -87,7 +87,7 @@ install_k3s() {
 
   local tmpdir
   tmpdir="$(mktemp -d)"
-  trap 'rm -rf "${tmpdir}"' RETURN
+  register_tmpdir "${tmpdir}"
 
   log "Downloading k3s installer and installing k3s ${K3S_VERSION}..."
   curl -fsSL https://get.k3s.io -o "${tmpdir}/install-k3s.sh"
@@ -126,18 +126,30 @@ wait_for_cluster() {
 
   local attempt
   for attempt in $(seq 1 60); do
-    if kubectl get nodes >/dev/null 2>&1; then
+    if [[ -n "$(kubectl get nodes -o name 2>/dev/null || true)" ]]; then
       break
     fi
     if [[ "${attempt}" -eq 60 ]]; then
-      die "Timed out waiting for k3s API server"
+      die "Timed out waiting for k3s API server and node registration"
     fi
     sleep 2
   done
 
   kubectl wait --for=condition=Ready node --all --timeout=180s
-  kubectl -n kube-system rollout status deployment/coredns --timeout=180s
-  kubectl -n kube-system rollout status deployment/local-path-provisioner --timeout=180s
+
+  local deploy
+  for deploy in coredns local-path-provisioner; do
+    for attempt in $(seq 1 60); do
+      if kubectl -n kube-system get "deployment/${deploy}" >/dev/null 2>&1; then
+        break
+      fi
+      if [[ "${attempt}" -eq 60 ]]; then
+        die "Timed out waiting for kube-system deployment/${deploy} to be created"
+      fi
+      sleep 2
+    done
+    kubectl -n kube-system rollout status "deployment/${deploy}" --timeout=180s
+  done
 
   log "k3s cluster is Ready:"
   kubectl get nodes -o wide

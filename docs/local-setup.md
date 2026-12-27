@@ -36,34 +36,48 @@ Or run individual stages:
 
 ## Experimenting with Agent Sandbox
 
-Create a `SandboxClaim` from the pre-installed `dev-workspace` template:
+Create a `SandboxWarmPool` backed by the pre-installed `dev-workspace` template and claim a sandbox from it:
 
 ```bash
 kubectl -n yaap-sandboxes apply -f - <<'EOF'
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: dev-workspace-pool
+spec:
+  replicas: 1
+  sandboxTemplateRef:
+    name: dev-workspace
+---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxClaim
 metadata:
   name: my-first-workspace
 spec:
-  sandboxTemplateRef:
-    name: dev-workspace
+  warmPoolRef:
+    name: dev-workspace-pool
 EOF
 
-kubectl -n yaap-sandboxes get sandboxclaims,sandboxes,pods,pvc -o wide
+kubectl -n yaap-sandboxes get sandboxwarmpools,sandboxclaims,sandboxes,pods,pvc -o wide
 ```
 
-Exec into a running sandbox:
+Wait for the claim and open a shell in its assigned sandbox. A prewarmed sandbox keeps its pool-generated name.
 
 ```bash
-kubectl -n yaap-sandboxes exec -it my-first-workspace -c workspace -- sh
+kubectl -n yaap-sandboxes wait sandboxclaim/my-first-workspace --for=condition=Ready --timeout=180s
+sandbox="$(kubectl -n yaap-sandboxes get sandboxclaim my-first-workspace -o jsonpath='{.status.sandbox.name}')"
+kubectl -n yaap-sandboxes exec -it "$sandbox" -c workspace -- sh
 ```
 
 Pause and resume a direct `Sandbox` while keeping `/work` intact:
 
 ```bash
 kubectl -n yaap-sandboxes apply -f infra/agent-sandbox/examples/smoke-sandbox.yaml
-kubectl -n yaap-sandboxes patch sandbox smoke-workspace --type=merge -p '{"spec":{"replicas":0}}'
-kubectl -n yaap-sandboxes patch sandbox smoke-workspace --type=merge -p '{"spec":{"replicas":1}}'
+kubectl -n yaap-sandboxes wait sandbox/smoke-workspace --for=condition=Ready --timeout=180s
+kubectl -n yaap-sandboxes patch sandbox smoke-workspace --type=merge -p '{"spec":{"operatingMode":"Suspended"}}'
+kubectl -n yaap-sandboxes wait pod/smoke-workspace --for=delete --timeout=120s
+kubectl -n yaap-sandboxes patch sandbox smoke-workspace --type=merge -p '{"spec":{"operatingMode":"Running"}}'
+kubectl -n yaap-sandboxes wait sandbox/smoke-workspace --for=condition=Ready --timeout=180s
 ```
 
 ## Teardown
