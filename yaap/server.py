@@ -55,7 +55,11 @@ def application(hub: Hub, token: str, ci_token: str = ""):
         rows = store.query(**query)
         while not hub.closing:
             for event in rows:
-                await stream.write(encode(event).encode() + b"\n")
+                try:
+                    await stream.write(encode(event).encode() + b"\n")
+                except ConnectionResetError:
+                    # A follower can detach as soon as it sees the event it wanted.
+                    return stream
                 query["after"] = str(event["seq"])
             if not rows:
                 if not follow:
