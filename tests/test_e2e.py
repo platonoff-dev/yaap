@@ -194,3 +194,20 @@ def test_parallel_conflict_survives_restart(tmp_path):
         assert len(c.call("events", run=run, kind="result")) == 2
         c.call("retire", {"run": run})
         assert not list((tmp_path / "pods").iterdir())
+
+
+def test_offline_timeline(tmp_path):
+    from yaap.cli import export_timeline
+
+    output = tmp_path / "view.html"
+    attack = "</script><script>window.injected=true</script>"
+    with running(tmp_path) as (c, _):
+        r = c.call("runs", {"prompt": attack})
+        until(c, r["run"], "final")
+        export_timeline(c, r["run"], output)
+        with pytest.raises(FileExistsError):
+            export_timeline(c, r["run"], output)
+        html = output.read_text()
+        assert attack not in html and "__EVENTS__" not in html and c.token not in html
+        assert output.stat().st_mode & 0o077 == 0
+        assert r"\u003c/script>" in html

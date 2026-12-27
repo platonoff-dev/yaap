@@ -35,8 +35,11 @@ uv run yaap chat "$agent" 'Review status?'
 uv run yaap trace --agent "$agent" --kind text
 uv run yaap trace --run "$run" --search quantity
 uv run yaap trace --run "$run" > /tmp/yaap-run.jsonl
+uv run yaap timeline "$run" "/tmp/$run.html"
 uv run yaap runs --failed
 ```
+
+Open the HTML snapshot locally. Select an agent or a turn bar to filter its events. Choose diff from the event menu to inspect the exact patch. The export contains the complete sanitized run, works offline and refuses to overwrite a file.
 
 For human escalation start an approval program, then inspect its wait ID. The wait survives stopping and restarting the server with the same state.
 

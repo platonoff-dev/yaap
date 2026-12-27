@@ -4,5 +4,6 @@
 !yaap/
 !yaap/*.py
 !yaap/schema.sql
+!yaap/timeline.html
 !deploy/
 !deploy/providers.pod.json

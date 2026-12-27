@@ -39,6 +39,19 @@ class Client:
             return json.load(response)
 
 
+def export_timeline(client, run, destination):
+    with client.open("stream", run=run) as response:
+        events = [json.loads(line) for line in response]
+    if not events:
+        raise ValueError("no events for that run")
+    data = json.dumps(events, ensure_ascii=True).replace("<", r"\u003c")
+    template = Path(__file__).with_name("timeline.html").read_text()
+    with open(
+        destination, "x", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)
+    ) as out:
+        out.write(template.replace("__EVENTS__", data))
+
+
 def main():
     parser = argparse.ArgumentParser(prog="yaap")
     parser.add_argument("--state", default=os.environ.get("YAAP_STATE", ".yaap"))
@@ -66,6 +79,9 @@ def main():
         cmd.add_argument(key)
         if name != "retire":
             cmd.add_argument("text")
+    timeline = commands.add_parser("timeline")
+    timeline.add_argument("run")
+    timeline.add_argument("destination", type=Path)
     stream = commands.add_parser("trace")
     stream.add_argument("--run")
     stream.add_argument("--agent")
@@ -82,6 +98,9 @@ def main():
         body = vars(args).copy()
         action = body.pop("action")
         body.pop("state")
+        if action == "timeline":
+            export_timeline(client, args.run, args.destination)
+            return
         if action == "trace":
             body["follow"] = int(body["follow"])
             with client.open("stream", **body, timeout=None) as response:
@@ -98,6 +117,8 @@ def main():
         print(json.dumps(result, indent=2))
     except urllib.error.HTTPError as exc:
         sys.exit(exc.read().decode())
+    except (ValueError, FileExistsError) as exc:
+        sys.exit(str(exc))
     except KeyboardInterrupt:
         pass
 
